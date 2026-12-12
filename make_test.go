@@ -53,7 +53,7 @@ func TestMakeWritesTheOperationAndStartsTheList(t *testing.T) {
 	client.Command("operations:make AwesomeOperation").
 		AssertSuccessful().
 		AssertErrorOutputContains("One-time operation [2015_10_21_072800_awesome_operation] created successfully.").
-		AssertErrorOutputContains("Install the package with `onetime.New(operations.All)` in `bootstrap/app.go`.")
+		AssertErrorOutputContains("Pass `operations.All` to `onetime.New` in `bootstrap/app.go`.")
 
 	operation := read(t, filepath.Join(base, "operations", "2015_10_21_072800_awesome_operation.go"))
 	for _, want := range []string{
@@ -84,7 +84,7 @@ func TestMakeAddsToTheEndOfTheList(t *testing.T) {
 	client.Command("make:operation narf-puit").
 		AssertSuccessful().
 		AssertErrorOutputContains("One-time operation [2015_10_21_072801_narf_puit] created successfully.").
-		AssertErrorOutputMissing("Install the package")
+		AssertErrorOutputMissing("Pass `")
 
 	list := read(t, filepath.Join(base, "operations", "operations.go"))
 	if !strings.Contains(list, "var All = []onetime.Operation{\n\tfooBarOperation,\n\tnarfPuit,\n}") {
@@ -117,7 +117,7 @@ func TestMakeUsesTheConfiguredDirectory(t *testing.T) {
 
 	client.Command("operations:make AwesomeOperation").
 		AssertSuccessful().
-		AssertErrorOutputContains("Install the package with `onetime.New(onetime.All)`")
+		AssertErrorOutputContains("Pass `onetime.All` to `onetime.New`")
 
 	operation := read(t, filepath.Join(base, "database", "one-time", "2015_10_21_072800_awesome_operation.go"))
 	if !strings.Contains(operation, "package onetime\n") {

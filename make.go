@@ -84,7 +84,7 @@ func (cmd *makeCommand) Run(ctx context.Context, c *console.Console) error {
 
 	c.Infof("One-time operation [%s] created successfully.", name)
 	if list.created {
-		c.Infof("Install the package with `onetime.New(%s.All)` in `bootstrap/app.go`.", list.pkg)
+		c.Infof("Pass `%s.All` to `onetime.New` in `bootstrap/app.go`.", list.pkg)
 	}
 
 	return nil

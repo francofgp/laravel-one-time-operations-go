@@ -19,34 +19,36 @@ Requires Go 1.27 and `go.laravel.com` v0.3 or later.
 go get github.com/francofgp/laravel-one-time-operations-go
 ```
 
-Create your first operation. This writes the operation and starts the `operations.All` list:
-
-```shell
-laravel operations:make BackfillSlugs
-```
-
-Install the package in `bootstrap/app.go` with that list:
+Install the package in `bootstrap/app.go`. Your application has no operations yet, so start with `nil`:
 
 ```go
 import (
 	onetime "github.com/francofgp/laravel-one-time-operations-go"
 	laravel "go.laravel.com"
-
-	"app/operations"
 )
 
 func Options() laravel.Options {
 	return laravel.Options{
-		Packages: []laravel.Package{onetime.New(operations.All)},
+		Packages: []laravel.Package{onetime.New(nil)},
 		// ...
 	}
 }
 ```
 
-Then create the `operations` table:
+Create the `operations` table and your first operation, which starts the `operations.All` list in
+`operations/operations.go`:
 
 ```shell
 laravel migrate
+laravel operations:make BackfillSlugs
+```
+
+Then pass that list to the package:
+
+```go
+import "app/operations"
+
+Packages: []laravel.Package{onetime.New(operations.All)},
 ```
 
 ## Usage
