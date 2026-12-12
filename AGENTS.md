@@ -9,7 +9,7 @@ describes what the commands do). Research, plan and evidence: `../Workbench/proj
 - `gofmt -w .` · `go vet ./...` · `go mod tidy -diff` · `go test -race ./...` before committing; CI runs them too, plus
   the tests on PostgreSQL and MySQL (`TEST_DATABASE_URL=...`), Windows and macOS, staticcheck, govulncheck,
   `go -C scripts/check-module-archive run .` and `compat/run.sh` (PHP and Go sharing a database; `DB=sqlite|mysql|postgres`,
-  needs PHP 8.4 and Composer). `.github/workflows/nightly.yml` tests against go.laravel.com@main every night.
+  needs PHP 8.4 and Composer). `.github/workflows/nightly.yml` tests against go.laravel.com@0.x (the framework's development branch) every night.
 - Actions are pinned by commit SHA with the version in a comment; Dependabot updates both.
 - Go 1.27: `GOTOOLCHAIN=auto` downloads it when the installed Go is older.
 

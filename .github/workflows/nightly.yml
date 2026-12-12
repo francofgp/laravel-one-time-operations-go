@@ -1,7 +1,7 @@
 name: Nightly
 
 # Early warnings that don't need a commit: new vulnerabilities in the
-# dependencies, and changes on Laravel for Go's main branch that would break
+# dependencies, and changes on Laravel for Go's development branch (0.x) that would break
 # the package once they're released.
 on:
   schedule:
@@ -21,17 +21,17 @@ jobs:
           go-version-file: go.mod
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
-  framework-main:
-    name: Laravel for Go main
+  framework-next:
+    name: Laravel for Go 0.x
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Use go.laravel.com from the main branch
+      - name: Use go.laravel.com from the 0.x branch
         run: |
-          go get go.laravel.com@main
+          go get go.laravel.com@0.x
           go mod tidy
           go list -m go.laravel.com
       - run: go vet ./...
