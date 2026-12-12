@@ -25,7 +25,7 @@ func (*showCommand) Name() string        { return "operations:show" }
 func (*showCommand) Description() string { return "List of all one-time operations" }
 
 func (*showCommand) Arguments() []laravel.Argument {
-	return []laravel.Argument{{Name: "filter", Description: "List of filters: pending|processed|disposed", Many: true}}
+	return []laravel.Argument{{Name: "FILTER", Description: "List of filters: pending|processed|disposed; omit it to list every operation", Many: true}}
 }
 
 // showLine is an operation as operations:show lists it.
@@ -70,23 +70,26 @@ func (cmd *showCommand) Run(ctx context.Context, c *console.Console) error {
 
 // listLines returns every operation with its status: first the disposed ones
 // (rows whose operation is no longer in the list), then the list's operations
-// in name order, as the PHP package's operations:show does.
+// in name order, as the PHP package's operations:show does. A processed
+// operation shows when it was first processed, as in PHP.
 func (p *Package) listLines(ctx context.Context) ([]showLine, error) {
 	records, err := p.allRecords(ctx)
 	if err != nil {
 		return nil, err
 	}
-	latest := make(map[string]row, len(records))
+	first := make(map[string]row, len(records))
 	var lines []showLine
 	for _, record := range records {
-		latest[record.Name] = record
+		if _, ok := first[record.Name]; !ok {
+			first[record.Name] = record
+		}
 		if _, ok := p.byName[record.Name]; !ok {
 			lines = append(lines, showLine{Name: record.Name, Status: statusDisposed, ProcessedAt: formatTime(record)})
 		}
 	}
 	for _, operation := range p.operations {
 		line := showLine{Name: operation.Name, Status: statusPending, Tag: operation.Tag}
-		if record, ok := latest[operation.Name]; ok {
+		if record, ok := first[operation.Name]; ok {
 			line.Status, line.ProcessedAt = statusProcessed, formatTime(record)
 		}
 		lines = append(lines, line)

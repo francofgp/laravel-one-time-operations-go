@@ -20,6 +20,8 @@ import (
 	"strings"
 
 	laravel "go.laravel.com"
+
+	"github.com/francofgp/laravel-one-time-operations-go/migrations"
 )
 
 // Operation is a piece of work that runs once, such as filling a new column
@@ -113,18 +115,18 @@ func (p *Package) Register(app *laravel.Registrar) error {
 	for _, operation := range operations {
 		switch {
 		case operation.Name == "":
-			problems = append(problems, errors.New("onetime: an operation has no name"))
+			problems = append(problems, errors.New("an operation has no name"))
 		case byName[operation.Name].Name != "":
-			problems = append(problems, fmt.Errorf("onetime: two operations are named %s", operation.Name))
+			problems = append(problems, fmt.Errorf("two operations are named %s", operation.Name))
 		case operation.Process == nil:
-			problems = append(problems, fmt.Errorf("onetime: the operation %s has no Process function", operation.Name))
+			problems = append(problems, fmt.Errorf("the operation %s has no Process function", operation.Name))
 		}
 		if operation.Name != "" {
 			byName[operation.Name] = operation
 		}
 	}
 	if _, ok := app.Config().Database.Connections[cfg.Connection]; cfg.Connection != "" && !ok {
-		problems = append(problems, fmt.Errorf("onetime: ONE_TIME_OPERATIONS_CONNECTION is set to %q, which isn't a connection in config.Database.Connections", cfg.Connection))
+		problems = append(problems, fmt.Errorf("ONE_TIME_OPERATIONS_CONNECTION is set to %q, which isn't a connection in config.Database.Connections", cfg.Connection))
 	}
 	if err := errors.Join(problems...); err != nil {
 		return err
@@ -136,7 +138,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 	p.byName = byName
 
 	app.Services(p)
-	app.Migrations(p.migration())
+	app.Migrations(migrations.Create(cfg.Table))
 	app.Jobs(ProcessOperation{})
 	app.Commands(
 		&processCommand{p: p},
@@ -147,6 +149,8 @@ func (p *Package) Register(app *laravel.Registrar) error {
 
 	return nil
 }
+
+var _ laravel.Package = (*Package)(nil)
 
 // Config returns the package's settings.
 func (p *Package) Config() Config {

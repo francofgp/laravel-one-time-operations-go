@@ -16,8 +16,14 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: go vet ./...
+      - name: Verify module files
+        run: |
+          go mod tidy -diff
+          go mod verify
       - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - name: Check module archive
+        run: go -C scripts/check-module-archive run .
 
   test:
     runs-on: ubuntu-latest

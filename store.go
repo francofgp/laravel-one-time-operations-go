@@ -6,13 +6,14 @@ import (
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
-	"go.laravel.com/schema"
+
+	"github.com/francofgp/laravel-one-time-operations-go/migrations"
 )
 
 // MigrationName is the name of the migration that creates the operations
 // table. It matches the PHP package's migration, so an application that moves
 // from PHP doesn't run it again.
-const MigrationName = "2023_02_28_000000_create_one_time_operations_table"
+const MigrationName = migrations.Name
 
 // Values of the dispatched column.
 const (
@@ -26,23 +27,6 @@ type row struct {
 	Name        string     `db:"name"`
 	Dispatched  string     `db:"dispatched"`
 	ProcessedAt *time.Time `db:"processed_at"`
-}
-
-// migration creates the table with the PHP package's columns. Like every
-// migration in Laravel for Go, it runs on the connection that migrate targets:
-// a table on a named connection needs migrate --database=<name>.
-func (p *Package) migration() db.Migration {
-	return db.Migration{
-		Name: MigrationName,
-		Run: func(ctx context.Context) error {
-			return schema.Create(ctx, p.cfg.Table, func(table *schema.Blueprint) {
-				table.BigIncrements("id")
-				table.String("name")
-				table.Enum("dispatched", dispatchedSync, dispatchedAsync)
-				table.Timestamp("processed_at").Nullable()
-			})
-		},
-	}
 }
 
 // on binds ctx to the table's connection.

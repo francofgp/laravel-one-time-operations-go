@@ -11,12 +11,14 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"text/template"
 	"unicode"
 
 	laravel "go.laravel.com"
@@ -52,7 +54,7 @@ func (cmd *makeCommand) Flags(flags *flag.FlagSet) {
 }
 
 func (*makeCommand) Arguments() []laravel.Argument {
-	return []laravel.Argument{{Name: "name", Description: "The name of the one-time operation", Required: true}}
+	return []laravel.Argument{{Name: "NAME", Description: "The name of the one-time operation", Required: true}}
 }
 
 func (cmd *makeCommand) Run(ctx context.Context, c *console.Console) error {
@@ -67,19 +69,23 @@ func (cmd *makeCommand) Run(ctx context.Context, c *console.Console) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	declared, allFile, err := scanPackage(dir)
+	pkg, err := scanPackage(dir)
 	if err != nil {
 		return err
 	}
-	for base, n := variable, 2; declared[variable]; n++ {
+	for base, n := variable, 2; pkg.declared[variable]; n++ {
 		variable = fmt.Sprintf("%s%d", base, n)
 	}
-	list, err := addToAll(cmp.Or(allFile, filepath.Join(dir, listFile)), variable)
+	list, err := addToAll(cmp.Or(pkg.allFile, filepath.Join(dir, listFile)), cmp.Or(pkg.name, packageName(dir)), variable)
+	if err != nil {
+		return err
+	}
+	source, err := cmd.stub(stubData{Package: list.pkg, Import: importPath, Variable: variable, Name: name})
 	if err != nil {
 		return err
 	}
 	file := filepath.Join(dir, name+".go")
-	err = createFile(file, operationStub(list.pkg, variable, name, cmd.essential))
+	err = createFile(file, source)
 	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("an operation already exists in `%s`", display(cmd.p.cfg.Directory, name+".go"))
 	}
@@ -90,7 +96,8 @@ func (cmd *makeCommand) Run(ctx context.Context, c *console.Console) error {
 		return err
 	}
 
-	c.Infof("One-time operation [%s] created successfully.", name)
+	c.Successf("One-time operation [%s] created successfully.", name)
+	c.Infof("Created `%s`.", display(cmd.p.cfg.Directory, name+".go"))
 	if list.created {
 		c.Infof("Pass `%s.All` to `onetime.New` in `bootstrap/app.go`.", list.pkg)
 	}
@@ -114,22 +121,46 @@ func createFile(path string, data []byte) error {
 	return errors.Join(err, file.Close())
 }
 
-// scanPackage returns the names that the Go files in dir declare at package
-// level or import, so a new operation's variable doesn't collide with them, and
-// the file that declares All, or "" when none does.
-func scanPackage(dir string) (declared map[string]bool, allFile string, err error) {
-	declared = map[string]bool{"All": true, "onetime": true, "context": true}
+// goPackage is what operations:make needs to know about the Go package in the
+// operations directory.
+type goPackage struct {
+	// name is the package clause, or "" when the directory has no Go files.
+	name string
+	// declared holds the names that the package declares at package level or
+	// imports, and Go's predeclared identifiers, so a new operation's variable
+	// doesn't collide with or shadow them.
+	declared map[string]bool
+	// allFile is the file that declares All, or "" when none does.
+	allFile string
+}
+
+// scanPackage reads the Go package in dir. Tests in the same package count,
+// since their names share its scope. Tests in an external _test package don't.
+func scanPackage(dir string) (goPackage, error) {
+	pkg := goPackage{declared: map[string]bool{"All": true, "onetime": true, "context": true}}
+	for _, name := range types.Universe.Names() {
+		pkg.declared[name] = true
+	}
 	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
-		return nil, "", err
+		return pkg, err
 	}
+	var files []*ast.File
+	var names []string
 	for _, path := range paths {
-		if strings.HasSuffix(path, "_test.go") {
-			continue
-		}
 		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
 		if err != nil {
-			return nil, "", fmt.Errorf("couldn't read `%s`: %w", path, err)
+			return pkg, fmt.Errorf("couldn't read `%s`: %w", path, err)
+		}
+		if pkg.name == "" && !strings.HasSuffix(path, "_test.go") {
+			pkg.name = file.Name.Name
+		}
+		files, names = append(files, file), append(names, path)
+	}
+	for i, file := range files {
+		path := names[i]
+		if file.Name.Name != pkg.name {
+			continue
 		}
 		for _, spec := range file.Imports {
 			name := strings.Trim(spec.Path.Value, `"`)
@@ -137,33 +168,33 @@ func scanPackage(dir string) (declared map[string]bool, allFile string, err erro
 			if spec.Name != nil {
 				name = spec.Name.Name
 			}
-			declared[name] = true
+			pkg.declared[name] = true
 		}
 		for _, decl := range file.Decls {
 			switch decl := decl.(type) {
 			case *ast.FuncDecl:
 				if decl.Recv == nil {
-					declared[decl.Name.Name] = true
+					pkg.declared[decl.Name.Name] = true
 				}
 			case *ast.GenDecl:
 				for _, spec := range decl.Specs {
 					switch spec := spec.(type) {
 					case *ast.ValueSpec:
 						for _, ident := range spec.Names {
-							declared[ident.Name] = true
-							if ident.Name == "All" && allFile == "" {
-								allFile = path
+							pkg.declared[ident.Name] = true
+							if ident.Name == "All" && pkg.allFile == "" && !strings.HasSuffix(path, "_test.go") {
+								pkg.allFile = path
 							}
 						}
 					case *ast.TypeSpec:
-						declared[spec.Name.Name] = true
+						pkg.declared[spec.Name.Name] = true
 					}
 				}
 			}
 		}
 	}
 
-	return declared, allFile, nil
+	return pkg, nil
 }
 
 // list is the operations list file with an entry added.
@@ -175,11 +206,10 @@ type list struct {
 }
 
 // addToAll returns the list file at path with variable added to the end of
-// All. It starts a new file when there's none.
-func addToAll(path, variable string) (list, error) {
+// All. It starts a new file in package pkg when there's none.
+func addToAll(path, pkg, variable string) (list, error) {
 	source, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		pkg := packageName(filepath.Dir(path))
 		contents, err := format.Source(listStub(pkg, variable))
 
 		return list{path: path, pkg: pkg, contents: contents, created: true}, err
@@ -259,7 +289,50 @@ var All = []onetime.Operation{
 `, pkg, importPath, variable)
 }
 
-func operationStub(pkg, variable, name string, essential bool) []byte {
+// stubFile is the application's own layout for new operations, beneath its
+// base path, as the PHP package's stubs/one-time-operation.stub.
+const stubFile = "stubs/one-time-operation.go.stub"
+
+// stubData is what an operation's layout fills in.
+type stubData struct {
+	// Package is the operations directory's package name.
+	Package string
+	// Import is this module's import path.
+	Import string
+	// Variable is the operation's variable name.
+	Variable string
+	// Name is the operation's name.
+	Name string
+}
+
+// stub returns a new operation's source: the application's stubFile when it
+// has one, as a text/template filled with data, or the built-in layout.
+func (cmd *makeCommand) stub(data stubData) ([]byte, error) {
+	path := filepath.Join(cmd.p.basePath, filepath.FromSlash(stubFile))
+	layout, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return format.Source(operationStub(data, cmd.essential))
+	}
+	if err != nil {
+		return nil, err
+	}
+	tmpl, err := template.New(stubFile).Option("missingkey=error").Parse(string(layout))
+	if err != nil {
+		return nil, fmt.Errorf("couldn't read `%s`: %w", stubFile, err)
+	}
+	var out bytes.Buffer
+	if err := tmpl.Execute(&out, data); err != nil {
+		return nil, fmt.Errorf("couldn't fill `%s`: %w", stubFile, err)
+	}
+	source, err := format.Source(out.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf("`%s` doesn't make valid Go: %w", stubFile, err)
+	}
+
+	return source, nil
+}
+
+func operationStub(data stubData, essential bool) []byte {
 	attributes := `
 	// Sync processes the operation right away instead of dispatching it
 	// to the queue.
@@ -288,5 +361,5 @@ var %[3]s = onetime.Operation{
 		return nil
 	},
 }
-`, pkg, importPath, variable, name, attributes)
+`, data.Package, data.Import, data.Variable, data.Name, attributes)
 }

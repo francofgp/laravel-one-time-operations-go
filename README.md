@@ -1,5 +1,9 @@
 # One-Time Operations for Laravel for Go
 
+[![Latest version](https://img.shields.io/github/v/release/francofgp/laravel-one-time-operations-go?style=flat-square)](https://github.com/francofgp/laravel-one-time-operations-go/releases)
+[![Tests](https://img.shields.io/github/actions/workflow/status/francofgp/laravel-one-time-operations-go/ci.yml?branch=main&style=flat-square)](https://github.com/francofgp/laravel-one-time-operations-go/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/francofgp/laravel-one-time-operations-go.svg)](https://pkg.go.dev/github.com/francofgp/laravel-one-time-operations-go)
+
 Run operations once after a deployment, just like you do with migrations.
 
 A [Laravel for Go](https://github.com/laravel/go-framework) port of
@@ -99,6 +103,29 @@ var backfillSlugs = onetime.Operation{
 | `Queue` | the connection's default | The queue the job is dispatched to. |
 | `Tag` | none | A name that `operations:process --tag` filters by. |
 
+To change the layout of new operations, put your own in `stubs/one-time-operation.go.stub`, beneath the
+application's base path. It's a [`text/template`](https://pkg.go.dev/text/template) that receives
+`{{.Package}}`, `{{.Import}}` (this module's import path), `{{.Variable}}` and `{{.Name}}`, and its result
+has to be valid Go:
+
+```go
+package {{.Package}}
+
+import (
+	"context"
+
+	onetime "{{.Import}}"
+)
+
+var {{.Variable}} = onetime.Operation{
+	Name: "{{.Name}}",
+	Tag:  "data",
+	Process: func(ctx context.Context) error {
+		return nil
+	},
+}
+```
+
 ### Process operations
 
 Run it in your deployment, after `migrate`:
@@ -177,11 +204,22 @@ without `.php`).
 - **`Queue` is empty by default** and uses the queue connection's default queue. PHP's default is
   `'default'`.
 - **`operations:make` keeps variable names unique.** Making `BackfillSlugs` twice gives the second one
-  `backfillSlugs2`, since each operation is a variable in the same Go package.
+  `backfillSlugs2`, since each operation is a variable in the same Go package. It also avoids Go's
+  predeclared names, so `operations:make string` declares `string2`.
+- **Operation names start with the UTC time**, as `make:migration` names do in Laravel for Go. PHP uses
+  the application's timezone, which is UTC by default.
+- **Dashes become underscores.** `operations:make narf-puit` is `…_narf_puit`, where PHP keeps
+  `…_narf-puit`.
+- **The custom stub is `stubs/one-time-operation.go.stub`**, a `text/template` of Go code, instead of
+  PHP's `stubs/one-time-operation.stub`.
 - **`--tag` needs a value.** `--tag` alone is a command-line error instead of the "empty tags" error.
 - **`operations:show` prints a table.**
 
 `parity.toml` lists every ability of the PHP package and the test that covers it.
+
+A Go application and a PHP application can share the database: either one skips the migration and the
+operations that the other processed, and reads the other's rows. This was checked on MySQL with the table
+created by each side.
 
 ## Testing
 
@@ -191,7 +229,26 @@ TEST_DATABASE_URL=postgres://postgres@127.0.0.1/laravel go test ./...
 TEST_DATABASE_URL=mysql://root@127.0.0.1/laravel go test ./...
 ```
 
+## Changelog
+
+Please see [CHANGELOG](CHANGELOG.md) for what has changed recently.
+
+## Contributing
+
+Please see [CONTRIBUTING](CONTRIBUTING.md) for details. Coding agents should read [AGENTS.md](AGENTS.md).
+
+## Security Vulnerabilities
+
+Please review [the security policy](SECURITY.md) on how to report security vulnerabilities.
+
+## Credits
+
+- [Timo Körber](https://github.com/TimoKoerber), author of the PHP package
+- [Franco Giuliano Pértile](https://github.com/francofgp)
+- [All Contributors](https://github.com/francofgp/laravel-one-time-operations-go/graphs/contributors)
+
 ## License
 
-MIT. Based on [timokoerber/laravel-one-time-operations](https://github.com/TimoKoerber/laravel-one-time-operations)
-by Timo Körber.
+The MIT License (MIT). Please see [License File](LICENSE.md) for more information. Based on
+[timokoerber/laravel-one-time-operations](https://github.com/TimoKoerber/laravel-one-time-operations) by
+Timo Körber.

@@ -229,3 +229,53 @@ func TestTheJobRunsTheOperation(t *testing.T) {
 
 	client.Attempt(onetime.ProcessOperation{Name: "2015_10_21_072800_missing"}).AssertFailed()
 }
+
+func TestProcessRecordsWhenEachRunHappened(t *testing.T) {
+	var r recorder
+	client := newApp(t, []onetime.Operation{r.operation(fooBar, runSync)})
+	start := time.Date(2015, 10, 21, 7, 28, 0, 0, time.UTC)
+	client.TravelTo(start)
+
+	client.Command("operations:process").AssertSuccessful()
+	client.Travel(time.Hour)
+	client.Command("operations:process "+fooBar, laraveltest.Answer("Operation was processed before. Process it again?", "yes")).AssertSuccessful()
+
+	times, err := db.Table("operations").OrderBy("id").Pluck[time.Time](client.Context(), "processed_at")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(times) != 2 || !times[0].Equal(start) || !times[1].Equal(start.Add(time.Hour)) {
+		t.Fatalf("processed_at is %v, want %v and an hour later", times, start)
+	}
+	client.Command("operations:show").AssertSuccessful().AssertOutputContains("2015-10-21 07:28:00").AssertOutputMissing("08:28:00")
+}
+
+func TestProcessingADisposedOperationByNameFails(t *testing.T) {
+	client := newApp(t, nil)
+	if err := db.Table("operations").Insert(client.Context(), db.Values{"name": fooBar, "dispatched": "sync", "processed_at": time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Command("operations:process " + fooBar).AssertFailed().AssertErrorOutputContains("Operation " + fooBar + " does not exist.")
+}
+
+func TestRunningAProcessedOperationAgainWithoutAnAnswerAborts(t *testing.T) {
+	var r recorder
+	client := newApp(t, []onetime.Operation{r.operation(fooBar, runSync)})
+
+	client.Command("operations:process").AssertSuccessful()
+	client.Command("operations:process -n " + fooBar).AssertSuccessful().AssertErrorOutputContains("Operation aborted.")
+
+	client.AssertDatabaseCount("operations", 1)
+}
+
+func TestTheIsolatedFlagKeepsTheCommandsError(t *testing.T) {
+	broken := onetime.Operation{Name: fooBar, Sync: true, Process: func(context.Context) error { return errors.New("the API is down") }}
+	client := newApp(t, []onetime.Operation{broken})
+
+	client.Command("operations:process --isolated").AssertFailed().AssertErrorOutputContains("the API is down")
+
+	if locked, err := cache.Lock("onetime:operations:process", time.Minute).IsLocked(client.Context()); err != nil || locked {
+		t.Fatalf("the lock is still held (%v)", err)
+	}
+}

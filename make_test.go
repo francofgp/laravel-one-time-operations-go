@@ -222,3 +222,142 @@ func TestMakeFindsAllInAnotherFile(t *testing.T) {
 		t.Error("make started a second list in operations.go")
 	}
 }
+
+func TestMakeAddsToAListWithoutATrailingCommaOrWithComments(t *testing.T) {
+	for name, existing := range map[string]string{
+		"one line":         "var All = []onetime.Operation{fooBar}\n",
+		"trailing comment": "var All = []onetime.Operation{\n\tfooBar, // the first one\n\t// more to come\n}\n",
+		"no comma":         "var All = []onetime.Operation{\n\tfooBar}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, base := makeApp(t)
+			dir := filepath.Join(base, "operations")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			source := "package operations\n\nimport onetime \"github.com/francofgp/laravel-one-time-operations-go\"\n\nvar fooBar onetime.Operation\n\n" + existing
+			if err := os.WriteFile(filepath.Join(dir, "operations.go"), []byte(source), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			client.Command("operations:make AwesomeOperation").AssertSuccessful()
+
+			list := read(t, filepath.Join(dir, "operations.go"))
+			if !strings.Contains(list, "fooBar") || !strings.Contains(list, "\tawesomeOperation,\n}") || strings.Count(list, "awesomeOperation") != 1 {
+				t.Errorf("the operation wasn't added after fooBar:\n%s", list)
+			}
+		})
+	}
+}
+
+func TestMakeDoesNotShadowPredeclaredIdentifiers(t *testing.T) {
+	client, base := makeApp(t)
+
+	client.Command("operations:make string").AssertSuccessful()
+
+	operation := read(t, filepath.Join(base, "operations", "2015_10_21_072800_string.go"))
+	if !strings.Contains(operation, "var string2 = onetime.Operation{") {
+		t.Errorf("the operation shadows a predeclared identifier:\n%s", operation)
+	}
+}
+
+func TestMakeCountsTheNamesOfTheTestsInThePackage(t *testing.T) {
+	client, base := makeApp(t)
+	dir := filepath.Join(base, "operations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"operations.go":           "package operations\n\nimport onetime \"github.com/francofgp/laravel-one-time-operations-go\"\n\nvar All = []onetime.Operation{}\n",
+		"internal_test.go":        "package operations\n\nvar backfillSlugs = 1\n",
+		"external_test.go":        "package operations_test\n\nvar backfillSlugs2 = 1\n",
+		"operations_list_test.go": "package operations\n\nvar All2 = All\n",
+	}
+	for file, source := range files {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	client.Command("operations:make BackfillSlugs").AssertSuccessful()
+
+	if operation := read(t, filepath.Join(dir, "2015_10_21_072800_backfill_slugs.go")); !strings.Contains(operation, "var backfillSlugs2 = onetime.Operation{") {
+		t.Errorf("the operation collides with the package's tests:\n%s", operation)
+	}
+}
+
+func TestMakeStartsTheListInTheDirectorysPackage(t *testing.T) {
+	client, base := makeApp(t)
+	dir := filepath.Join(base, "operations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "helpers.go"), []byte("package ops\n\nfunc helper() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Command("operations:make AwesomeOperation").AssertSuccessful().AssertErrorOutputContains("Pass `ops.All` to `onetime.New`")
+
+	if list := read(t, filepath.Join(dir, "operations.go")); !strings.Contains(list, "package ops\n") {
+		t.Errorf("the list isn't in the directory's package:\n%s", list)
+	}
+	if operation := read(t, filepath.Join(dir, "2015_10_21_072800_awesome_operation.go")); !strings.HasPrefix(operation, "package ops\n") {
+		t.Errorf("the operation isn't in the directory's package:\n%s", operation)
+	}
+}
+
+func TestMakeUsesTheApplicationsStub(t *testing.T) {
+	stub := func(t *testing.T, base, layout string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(base, "stubs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(base, "stubs", "one-time-operation.go.stub"), []byte(layout), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("fills it in", func(t *testing.T) {
+		client, base := makeApp(t)
+		stub(t, base, `package {{.Package}}
+
+import (
+	"context"
+	"log/slog"
+
+	onetime "{{.Import}}"
+)
+
+var {{.Variable}} = onetime.Operation{Name: "{{.Name}}", Tag: "custom", Process: func(ctx context.Context) error {
+	slog.InfoContext(ctx, "custom")
+	return nil
+}}
+`)
+
+		client.Command("operations:make AwesomeOperation --essential").AssertSuccessful()
+
+		operation := read(t, filepath.Join(base, "operations", "2015_10_21_072800_awesome_operation.go"))
+		for _, want := range []string{"package operations\n", `onetime "github.com/francofgp/laravel-one-time-operations-go"`, "var awesomeOperation = onetime.Operation{", `Name: "2015_10_21_072800_awesome_operation"`, `Tag: "custom"`} {
+			if !strings.Contains(operation, want) {
+				t.Errorf("the operation doesn't contain %q:\n%s", want, operation)
+			}
+		}
+	})
+
+	t.Run("rejects a stub that isn't Go", func(t *testing.T) {
+		client, base := makeApp(t)
+		stub(t, base, "<?php return new class {};\n")
+
+		client.Command("operations:make AwesomeOperation").AssertFailed().AssertErrorOutputContains("doesn't make valid Go")
+		if _, err := os.Stat(filepath.Join(base, "operations", "operations.go")); err == nil {
+			t.Error("a failed stub started the list")
+		}
+	})
+
+	t.Run("rejects an unknown field", func(t *testing.T) {
+		client, base := makeApp(t)
+		stub(t, base, "package {{.Pkg}}\n")
+
+		client.Command("operations:make AwesomeOperation").AssertFailed().AssertErrorOutputContains("couldn't fill")
+	})
+}

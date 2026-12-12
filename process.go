@@ -47,7 +47,7 @@ func (cmd *processCommand) Flags(flags *flag.FlagSet) {
 }
 
 func (*processCommand) Arguments() []laravel.Argument {
-	return []laravel.Argument{{Name: "name", Description: "Name of specific operation"}}
+	return []laravel.Argument{{Name: "NAME", Description: "Name of specific operation; omit it to process every pending operation"}}
 }
 
 func (cmd *processCommand) Run(ctx context.Context, c *console.Console) error {
@@ -55,20 +55,17 @@ func (cmd *processCommand) Run(ctx context.Context, c *console.Console) error {
 		return cmd.run(ctx, c)
 	}
 
-	var err error
-	acquired, lockErr := cache.Lock(isolationLock, time.Hour).Run(ctx, func(ctx context.Context) error {
-		err = cmd.run(ctx, c)
-		return nil
+	ran, err := cache.Lock(isolationLock, time.Hour).Run(ctx, func(ctx context.Context) error {
+		return cmd.run(ctx, c)
 	})
-	if lockErr != nil {
-		return lockErr
+	if err != nil {
+		return err
 	}
-	if !acquired {
+	if !ran {
 		c.Warn("The command is already running in another process.")
-		return nil
 	}
 
-	return err
+	return nil
 }
 
 func (cmd *processCommand) run(ctx context.Context, c *console.Console) error {
