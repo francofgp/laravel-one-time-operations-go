@@ -5,6 +5,9 @@
 - `operations:make` reads the whole operations package: it finds `All` in any file, starts the list in the
   directory's package, and keeps a new operation's variable from colliding with the package's names
   (tests included) or shadowing Go's predeclared identifiers.
+- `operations:make` never leaves a half-written file behind: it writes the list through a temporary file, and
+  removes the new operation again when the list can't be written. A comma inside a comment no longer hides a
+  missing one when it adds to `All`.
 - `operations:make` uses `stubs/one-time-operation.go.stub` when the application has one, like the PHP
   package's custom stub, and tells you which file it created.
 - `operations:show` shows when an operation was first processed, as the PHP package does.

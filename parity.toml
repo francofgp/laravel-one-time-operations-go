@@ -48,7 +48,7 @@ tests = ["make_test.go::TestMakeAddsToTheEndOfTheList"]
 id = "make"
 upstream = "operations:make <name> writes a dated operation file"
 status = "covered"
-tests = ["make_test.go::TestMakeWritesTheOperationAndStartsTheList", "make_test.go::TestMakeGivesARepeatedNameItsOwnVariable", "make_test.go::TestMakeFindsAllInAnotherFile", "make_test.go::TestMakeAddsToAListWithoutATrailingCommaOrWithComments", "make_test.go::TestMakeDoesNotShadowPredeclaredIdentifiers", "make_test.go::TestMakeCountsTheNamesOfTheTestsInThePackage", "make_test.go::TestMakeStartsTheListInTheDirectorysPackage"]
+tests = ["make_test.go::TestMakeWritesTheOperationAndStartsTheList", "make_test.go::TestMakeGivesARepeatedNameItsOwnVariable", "make_test.go::TestMakeFindsAllInAnotherFile", "make_test.go::TestMakeAddsToAListWithoutATrailingCommaOrWithComments", "make_test.go::TestMakeDoesNotShadowPredeclaredIdentifiers", "make_test.go::TestMakeCountsTheNamesOfTheTestsInThePackage", "make_test.go::TestMakeStartsTheListInTheDirectorysPackage", "make_test.go::TestMakeIgnoresACommaInAComment", "make_test.go::TestMakeReadsAPackageWithOnlyTests", "make_test.go::TestMakeRemovesTheOperationWhenTheListCantBeWritten"]
 
 [[ability]]
 id = "make-custom-stub"

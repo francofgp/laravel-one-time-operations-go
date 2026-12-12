@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/format"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"go/types"
 	"io/fs"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"text/template"
 	"unicode"
@@ -92,8 +94,8 @@ func (cmd *makeCommand) Run(ctx context.Context, c *console.Console) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(list.path, list.contents, 0o644); err != nil {
-		return err
+	if err := replaceFile(list.path, list.contents); err != nil {
+		return errors.Join(err, os.Remove(file))
 	}
 
 	c.Successf("One-time operation [%s] created successfully.", name)
@@ -109,16 +111,41 @@ func display(dir, file string) string {
 	return filepath.ToSlash(filepath.Join(dir, file))
 }
 
-// createFile writes data to a new file at path. Its error matches
-// [fs.ErrExist] when there's a file at path already.
+// createFile writes data to a new file at path, and removes the file again if
+// writing fails. Its error matches [fs.ErrExist] when there's a file at path
+// already.
 func createFile(path string, data []byte) error {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
 	_, err = file.Write(data)
+	if err = errors.Join(err, file.Close()); err != nil {
+		return errors.Join(err, os.Remove(path))
+	}
 
-	return errors.Join(err, file.Close())
+	return nil
+}
+
+// replaceFile writes data to path through a temporary file in the same
+// directory, so a failed write never leaves path half written.
+func replaceFile(path string, data []byte) error {
+	if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o200 == 0 {
+		return fmt.Errorf("`%s` is read-only", path)
+	}
+	temp, err := os.CreateTemp(filepath.Dir(path), ".operations-*.tmp")
+	if err != nil {
+		return err
+	}
+	_, err = temp.Write(data)
+	if err = errors.Join(err, temp.Close()); err == nil {
+		err = os.Rename(temp.Name(), path)
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(temp.Name()))
+	}
+
+	return nil
 }
 
 // goPackage is what operations:make needs to know about the Go package in the
@@ -157,13 +184,18 @@ func scanPackage(dir string) (goPackage, error) {
 		}
 		files, names = append(files, file), append(names, path)
 	}
+	for _, file := range files {
+		if pkg.name == "" && !strings.HasSuffix(file.Name.Name, "_test") {
+			pkg.name = file.Name.Name
+		}
+	}
 	for i, file := range files {
 		path := names[i]
 		if file.Name.Name != pkg.name {
 			continue
 		}
 		for _, spec := range file.Imports {
-			name := strings.Trim(spec.Path.Value, `"`)
+			name, _ := strconv.Unquote(spec.Path.Value)
 			name = name[strings.LastIndex(name, "/")+1:]
 			if spec.Name != nil {
 				name = spec.Name.Name
@@ -182,7 +214,7 @@ func scanPackage(dir string) (goPackage, error) {
 					case *ast.ValueSpec:
 						for _, ident := range spec.Names {
 							pkg.declared[ident.Name] = true
-							if ident.Name == "All" && pkg.allFile == "" && !strings.HasSuffix(path, "_test.go") {
+							if ident.Name == "All" && (pkg.allFile == "" || strings.HasSuffix(pkg.allFile, "_test.go")) {
 								pkg.allFile = path
 							}
 						}
@@ -244,7 +276,7 @@ func addToAll(path, pkg, variable string) (list, error) {
 	head := bytes.TrimRight(source[:at], " \t\r\n")
 	if n := len(all.Elts); n > 0 {
 		end := fset.Position(all.Elts[n-1].End()).Offset
-		if !bytes.Contains(source[end:at], []byte(",")) {
+		if !hasComma(source[end:at]) {
 			head = slices.Concat(source[:end], []byte(","), bytes.TrimRight(source[end:at], " \t\r\n"))
 		}
 	}
@@ -258,6 +290,21 @@ func addToAll(path, pkg, variable string) (list, error) {
 	}
 
 	return list{path: path, pkg: file.Name.Name, contents: contents}, nil
+}
+
+// hasComma reports whether the Go source between a list's last element and its
+// closing brace has the element's comma. A comma inside a comment doesn't count.
+func hasComma(source []byte) bool {
+	var s scanner.Scanner
+	s.Init(token.NewFileSet().AddFile("", -1, len(source)), source, nil, 0)
+	for {
+		switch _, tok, _ := s.Scan(); tok {
+		case token.COMMA:
+			return true
+		case token.EOF:
+			return false
+		}
+	}
 }
 
 // packageName turns a directory's name into a Go package name.
@@ -281,8 +328,8 @@ package %[1]s
 
 import onetime %[2]q
 
-// All lists the one-time operations that operations:process runs, in name
-// order. operations:make adds each new operation to the end.
+// All lists the one-time operations. operations:process runs them in name
+// order, and operations:make adds each new operation to the end.
 var All = []onetime.Operation{
 	%[3]s,
 }
@@ -316,7 +363,7 @@ func (cmd *makeCommand) stub(data stubData) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	tmpl, err := template.New(stubFile).Option("missingkey=error").Parse(string(layout))
+	tmpl, err := template.New(stubFile).Parse(string(layout))
 	if err != nil {
 		return nil, fmt.Errorf("couldn't read `%s`: %w", stubFile, err)
 	}

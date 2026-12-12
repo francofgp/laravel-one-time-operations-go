@@ -361,3 +361,58 @@ var {{.Variable}} = onetime.Operation{Name: "{{.Name}}", Tag: "custom", Process:
 		client.Command("operations:make AwesomeOperation").AssertFailed().AssertErrorOutputContains("couldn't fill")
 	})
 }
+
+func TestMakeIgnoresACommaInAComment(t *testing.T) {
+	client, base := makeApp(t)
+	dir := filepath.Join(base, "operations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	source := "package operations\n\nimport onetime \"github.com/francofgp/laravel-one-time-operations-go\"\n\nvar fooBar onetime.Operation\n\nvar All = []onetime.Operation{fooBar /* run last, carefully */}\n"
+	if err := os.WriteFile(filepath.Join(dir, "operations.go"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Command("operations:make AwesomeOperation").AssertSuccessful()
+
+	if list := read(t, filepath.Join(dir, "operations.go")); !strings.Contains(list, "fooBar, /* run last, carefully */") || !strings.Contains(list, "\tawesomeOperation,\n}") {
+		t.Errorf("the operation wasn't added after fooBar:\n%s", list)
+	}
+}
+
+func TestMakeReadsAPackageWithOnlyTests(t *testing.T) {
+	client, base := makeApp(t)
+	dir := filepath.Join(base, "operations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "helpers_test.go"), []byte("package ops\n\nvar awesomeOperation = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Command("operations:make AwesomeOperation").AssertSuccessful()
+
+	if operation := read(t, filepath.Join(dir, "2015_10_21_072800_awesome_operation.go")); !strings.HasPrefix(operation, "package ops\n") || !strings.Contains(operation, "var awesomeOperation2 = ") {
+		t.Errorf("the operation doesn't fit the tests' package:\n%s", operation)
+	}
+}
+
+func TestMakeRemovesTheOperationWhenTheListCantBeWritten(t *testing.T) {
+	client, base := makeApp(t)
+	dir := filepath.Join(base, "operations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	list := filepath.Join(dir, "operations.go")
+	if err := os.WriteFile(list, []byte("package operations\n\nimport onetime \"github.com/francofgp/laravel-one-time-operations-go\"\n\nvar All = []onetime.Operation{}\n"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(list, 0o644) })
+
+	client.Command("operations:make AwesomeOperation").AssertFailed().AssertErrorOutputContains("is read-only")
+
+	if _, err := os.Stat(filepath.Join(dir, "2015_10_21_072800_awesome_operation.go")); err == nil {
+		t.Error("the operation is left without a place in All")
+	}
+	client.Command("operations:make AwesomeOperation").AssertFailed().AssertErrorOutputMissing("already exists")
+}
