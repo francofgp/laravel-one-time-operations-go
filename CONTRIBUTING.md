@@ -16,6 +16,9 @@ go mod tidy -diff
 go test -race ./...
 ```
 
-CI also runs the tests on PostgreSQL and MySQL. To run them yourself, set `TEST_DATABASE_URL`, for example
+CI also runs the tests on PostgreSQL and MySQL, on Windows and macOS, and `compat/run.sh`, which checks that a
+Laravel PHP application with the PHP package and the Go application in `compat/goapp` can share a database in
+both directions (`DB=sqlite compat/run.sh` runs it locally with PHP and Composer installed). A nightly workflow
+runs govulncheck and the tests against Laravel for Go's main branch. To run them yourself, set `TEST_DATABASE_URL`, for example
 `TEST_DATABASE_URL=postgres://postgres@127.0.0.1/laravel go test ./...`. Read [AGENTS.md](AGENTS.md) for the
 package's conventions.

@@ -7,12 +7,16 @@ describes what the commands do). Research, plan and evidence: `../Workbench/proj
 ## Commands
 
 - `gofmt -w .` · `go vet ./...` · `go mod tidy -diff` · `go test -race ./...` before committing; CI runs them too, plus
-  the tests on PostgreSQL and MySQL (`TEST_DATABASE_URL=...`) and `go -C scripts/check-module-archive run .`.
+  the tests on PostgreSQL and MySQL (`TEST_DATABASE_URL=...`), Windows and macOS, staticcheck, govulncheck,
+  `go -C scripts/check-module-archive run .` and `compat/run.sh` (PHP and Go sharing a database; `DB=sqlite|mysql|postgres`,
+  needs PHP 8.4 and Composer). `.github/workflows/nightly.yml` tests against go.laravel.com@main every night.
+- Actions are pinned by commit SHA with the version in a comment; Dependabot updates both.
 - Go 1.27: `GOTOOLCHAIN=auto` downloads it when the installed Go is older.
 
 ## Structure
 
 - `onetime.go`: `Operation`, `Config`, `Package`, `New`, `From`, `Register` (startup checks).
+- `compat/`: the PHP compatibility check (`run.sh`) and its Go application (`goapp`, a nested module).
 - `failure.go`: `failure`/`failf` for mistakes in the input or the application's files. Commands return them through
   `exit`, which prints the message and exits 1 without reporting it, as PHP does. Real errors are returned as they are.
 - `store.go`: the operations table. `migrations/`: its migration (`migrations.Create(table)`, the PHP name in

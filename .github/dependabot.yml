@@ -10,6 +10,12 @@ updates:
     directory: /scripts/check-module-archive
     schedule:
       interval: weekly
+  - package-ecosystem: gomod
+    directory: /compat/goapp
+    schedule:
+      interval: weekly
+    allow:
+      - dependency-name: go.laravel.com
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -246,6 +246,7 @@ created by each side.
 go test ./...                                                  # in-memory SQLite
 TEST_DATABASE_URL=postgres://postgres@127.0.0.1/laravel go test ./...
 TEST_DATABASE_URL=mysql://root@127.0.0.1/laravel go test ./...
+DB=sqlite compat/run.sh                                        # a PHP app and a Go app sharing a database
 ```
 
 ## Changelog
