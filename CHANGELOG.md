@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.3
+
+- Require `golang.org/x/net` v0.64.0 (and `golang.org/x/crypto` v0.60.0, which it needs), which fixes
+  GO-2026-7051 and GO-2026-7052, so applications that use this package get the fixed versions.
+
 ## v0.1.2
 
 - Mistakes on the command line (`--sync --async`, an empty tag, an unknown operation or filter, a bad
