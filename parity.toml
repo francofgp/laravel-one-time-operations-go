@@ -1,0 +1,107 @@
+schema = 1
+
+[upstream]
+package = "timokoerber/laravel-one-time-operations"
+version = "1.4.6"
+
+[parity]
+level = "full"
+verified = 2026-12-11
+
+[[ability]]
+id = "operations-table"
+upstream = "operations table (id, name, dispatched sync|async, processed_at) created by its migration"
+status = "covered"
+tests = ["onetime_test.go::TestTheTableMatchesThePHPPackage"]
+
+[[ability]]
+id = "config"
+upstream = "config: directory, table and connection"
+status = "covered"
+tests = ["onetime_test.go::TestTheTableNameComesFromTheEnvironment", "onetime_test.go::TestConfigureChangesTheSettings", "make_test.go::TestMakeUsesTheConfiguredDirectory"]
+
+[[ability]]
+id = "operation-attributes"
+upstream = "OneTimeOperation with process(), $async, $queue and $tag"
+status = "diverged"
+# onetime.Operation with Process func(ctx) error, Sync bool (zero value is async, like $async = true), Queue and Tag.
+tests = ["process_test.go::TestProcessRunsSyncOperationsRightAway", "process_test.go::TestProcessDispatchesPendingOperationsToTheQueueAndRecordsThem"]
+
+[[ability]]
+id = "operation-discovery"
+upstream = "Operations are discovered from the files in the operations directory"
+status = "diverged"
+# Go is compiled: operations live in the All list, which operations:make keeps up to date, as make:migration does in Laravel for Go.
+tests = ["make_test.go::TestMakeAddsToTheEndOfTheList"]
+
+[[ability]]
+id = "make"
+upstream = "operations:make <name> writes a dated operation file"
+status = "covered"
+tests = ["make_test.go::TestMakeWritesTheOperationAndStartsTheList"]
+
+[[ability]]
+id = "make-essential"
+upstream = "operations:make --essential / -e writes the file without attributes"
+status = "covered"
+tests = ["make_test.go::TestMakeEssentialLeavesTheAttributesOut"]
+
+[[ability]]
+id = "make-alias"
+upstream = "make:operation alias"
+status = "covered"
+tests = ["make_test.go::TestMakeAddsToTheEndOfTheList"]
+
+[[ability]]
+id = "process"
+upstream = "operations:process dispatches every pending operation and records it"
+status = "covered"
+tests = ["process_test.go::TestProcessDispatchesPendingOperationsToTheQueueAndRecordsThem", "onetime_test.go::TestOperationsRunInNameOrder"]
+
+[[ability]]
+id = "process-sync-async"
+upstream = "operations:process --sync / --async override the operation, and not both"
+status = "covered"
+tests = ["process_test.go::TestTheSyncAndAsyncFlagsOverrideTheOperation"]
+
+[[ability]]
+id = "process-queue"
+upstream = "operations:process --queue= overrides the operation's queue"
+status = "covered"
+tests = ["process_test.go::TestTheQueueFlagOverridesTheOperationsQueue"]
+
+[[ability]]
+id = "process-tag"
+upstream = "operations:process --tag=* filters by tag and rejects empty tags"
+status = "covered"
+tests = ["process_test.go::TestProcessingWithTags"]
+
+[[ability]]
+id = "process-test"
+upstream = "operations:process --test processes without recording"
+status = "covered"
+tests = ["process_test.go::TestTheTestFlagDoesNotRecordTheOperation"]
+
+[[ability]]
+id = "process-one"
+upstream = "operations:process <name>, asking before processing an operation again"
+status = "covered"
+tests = ["process_test.go::TestProcessingOneOperationByName"]
+
+[[ability]]
+id = "process-isolated"
+upstream = "operations:process --isolated (Isolatable)"
+status = "covered"
+tests = ["process_test.go::TestTheIsolatedFlagSkipsWhileAnotherProcessRuns"]
+
+[[ability]]
+id = "job"
+upstream = "OneTimeOperationProcessJob runs the operation by name"
+status = "covered"
+tests = ["process_test.go::TestTheJobRunsTheOperation"]
+
+[[ability]]
+id = "show"
+upstream = "operations:show lists pending, processed and disposed operations, with filters"
+status = "covered"
+tests = ["show_test.go::TestShowListsEveryStatus", "show_test.go::TestShowWithoutOperations"]

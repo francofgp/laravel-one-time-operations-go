@@ -1,0 +1,174 @@
+# One-Time Operations for Laravel for Go
+
+Run operations once after a deployment, just like you do with migrations.
+
+A [Laravel for Go](https://github.com/laravel/go-framework) port of
+[timokoerber/laravel-one-time-operations](https://github.com/TimoKoerber/laravel-one-time-operations).
+Same commands, same flags, and the same `operations` table, so an application moving from PHP to Go
+keeps the record of what already ran.
+
+Use it for the work that has to happen once in every environment and doesn't belong in a migration:
+filling a new column for existing rows, sending a one-off email to existing users, rebuilding a search
+index after a schema change.
+
+## Installation
+
+Requires Go 1.27 and `go.laravel.com` v0.3 or later.
+
+```shell
+go get github.com/francofgp/laravel-one-time-operations-go
+```
+
+Create your first operation. This writes the operation and starts the `operations.All` list:
+
+```shell
+laravel operations:make BackfillSlugs
+```
+
+Install the package in `bootstrap/app.go` with that list:
+
+```go
+import (
+	onetime "github.com/francofgp/laravel-one-time-operations-go"
+	laravel "go.laravel.com"
+
+	"app/operations"
+)
+
+func Options() laravel.Options {
+	return laravel.Options{
+		Packages: []laravel.Package{onetime.New(operations.All)},
+		// ...
+	}
+}
+```
+
+Then create the `operations` table:
+
+```shell
+laravel migrate
+```
+
+## Usage
+
+### Create operations
+
+```shell
+laravel operations:make <name>
+laravel operations:make <name> -e|--essential   # without the Sync, Queue and Tag attributes
+laravel make:operation <name>                   # alias
+```
+
+`operations:make` writes `operations/2026_12_11_120000_backfill_slugs.go` and adds the operation to
+the end of `All` in `operations/operations.go`:
+
+```go
+package operations
+
+import (
+	"context"
+
+	onetime "github.com/francofgp/laravel-one-time-operations-go"
+	"go.laravel.com/db"
+)
+
+var backfillSlugs = onetime.Operation{
+	Name: "2026_12_11_120000_backfill_slugs",
+	// Sync processes the operation right away instead of dispatching it
+	// to the queue.
+	Sync: false,
+	// Queue is the queue that the job will be dispatched to.
+	Queue: "default",
+	// Tag is a name that this operation can be filtered by.
+	Tag: "",
+	// Process processes the operation.
+	Process: func(ctx context.Context) error {
+		_, err := db.Exec(ctx, "update posts set slug = lower(replace(title, ' ', '-')) where slug is null")
+		return err
+	},
+}
+```
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `Process` | required | The work. Its `ctx` carries your application. |
+| `Sync` | `false` | `false` dispatches the operation to the queue, `true` runs it inside the command. |
+| `Queue` | the connection's default | The queue the job is dispatched to. |
+| `Tag` | none | A name that `operations:process --tag` filters by. |
+
+### Process operations
+
+Run it in your deployment, after `migrate`:
+
+```shell
+laravel operations:process                      # every pending operation
+laravel operations:process <name>               # one operation; asks before running it again
+laravel operations:process --sync               # run every operation inside the command
+laravel operations:process --async              # dispatch every operation to the queue
+laravel operations:process --queue=<name>       # dispatch to this queue
+laravel operations:process --tag=<tag>          # only operations with this tag (repeatable)
+laravel operations:process --test               # run without recording, so you can run it again
+laravel operations:process --isolated           # skip if another operations:process is running
+```
+
+Operations run in name order, which is the order you created them in. An operation counts as
+processed once it is dispatched: like the PHP package, an asynchronous operation is recorded when its
+job is queued, not when the job finishes. The `dispatched` column says which ones went to the queue.
+
+### Show operations
+
+```shell
+laravel operations:show                         # every operation
+laravel operations:show pending processed disposed
+```
+
+`disposed` operations are in the table but no longer in `All`.
+
+### Configuration
+
+| Variable | Default | Sets |
+| --- | --- | --- |
+| `ONE_TIME_OPERATIONS_DIRECTORY` | `operations` | Where `operations:make` writes operations, beneath the application's base path |
+| `ONE_TIME_OPERATIONS_TABLE` | `operations` | The table that records processed operations |
+| `ONE_TIME_OPERATIONS_CONNECTION` | the default connection | The database connection of that table |
+
+You may also change them in code:
+
+```go
+onetime.New(operations.All, func(cfg *onetime.Config) {
+	cfg.Table = "one_time_operations"
+})
+```
+
+## Moving from PHP
+
+The table, its columns, the operation names and the migration name
+(`2023_02_28_000000_create_one_time_operations_table`) are the PHP package's. Point the Go application
+at the same database and it skips the migration and the operations that already ran. Port each
+pending operation's `process()` body to an `onetime.Operation` with the same `Name` (the PHP file name
+without `.php`).
+
+## Differences from the PHP package
+
+- **Operations are compiled code.** PHP finds operations by reading the operations directory. In Go
+  they live in the `All` list, which `operations:make` keeps up to date, as `make:migration` does for
+  migrations in Laravel for Go.
+- **`Process` takes a `ctx` and returns an error.** A failing synchronous operation stops
+  `operations:process` and isn't recorded.
+- **`Sync` instead of `$async`.** Go's zero value is `false`, so operations are asynchronous by
+  default, as in PHP.
+- **`--tag` needs a value.** `--tag` alone is a command-line error instead of the "empty tags" error.
+- **`operations:show` prints a table.**
+
+`parity.toml` lists every ability of the PHP package and the test that covers it.
+
+## Testing
+
+```shell
+go test ./...
+```
+
+## License
+
+MIT. Based on [timokoerber/laravel-one-time-operations](https://github.com/TimoKoerber/laravel-one-time-operations)
+by Timo Körber.
