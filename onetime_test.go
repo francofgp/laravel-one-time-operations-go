@@ -82,8 +82,10 @@ func TestTheTableMatchesThePHPPackage(t *testing.T) {
 
 func TestTheTableNameComesFromTheEnvironment(t *testing.T) {
 	var r recorder
+	// SQLite, because on PostgreSQL and MySQL RefreshDatabase reuses one
+	// migrated copy per test binary, whose table is named operations.
 	client := newApp(t, []onetime.Operation{r.operation(fooBar, runSync)},
-		laraveltest.Env(map[string]string{"ONE_TIME_OPERATIONS_TABLE": "one_time_operations"}))
+		laraveltest.Env(map[string]string{"ONE_TIME_OPERATIONS_TABLE": "one_time_operations", "DATABASE_URL": "sqlite::memory:"}))
 
 	client.Command("operations:process").AssertSuccessful()
 

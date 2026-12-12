@@ -1,30 +1,35 @@
 package onetime_test
 
 import (
+	"cmp"
 	"context"
+	"os"
 	"sync"
 	"testing"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/db"
+	"go.laravel.com/db/mysql"
+	"go.laravel.com/db/postgres"
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/laraveltest"
 
 	onetime "github.com/francofgp/laravel-one-time-operations-go"
 )
 
-// newApp builds a test application with the package installed for all, on an
-// in-memory SQLite database with the package's migration applied.
+// newApp builds a test application with the package installed for all, with
+// the package's migration applied. It uses an in-memory SQLite database unless
+// TEST_DATABASE_URL names another one, as CI does for PostgreSQL and MySQL.
 func newApp(t testing.TB, all []onetime.Operation, with ...laraveltest.Option) *laraveltest.Client {
 	t.Helper()
 
 	with = append([]laraveltest.Option{
-		laraveltest.Env(map[string]string{"DATABASE_URL": "sqlite::memory:", "APP_BASE_PATH": t.TempDir()}),
+		laraveltest.Env(map[string]string{"DATABASE_URL": cmp.Or(os.Getenv("TEST_DATABASE_URL"), "sqlite::memory:"), "APP_BASE_PATH": t.TempDir()}),
 		laraveltest.RefreshDatabase,
 	}, with...)
 
 	return laraveltest.New(t, laravel.Options{
-		Drivers:  []db.Driver{sqlite.Driver},
+		Drivers:  []db.Driver{sqlite.Driver, postgres.Driver, mysql.Driver},
 		Packages: []laravel.Package{onetime.New(all)},
 	}, with...)
 }

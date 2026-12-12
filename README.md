@@ -155,7 +155,10 @@ onetime.New(operations.All, func(cfg *onetime.Config) {
 
 The table, its columns, the operation names and the migration name
 (`2023_02_28_000000_create_one_time_operations_table`) are the PHP package's. Point the Go application
-at the same database and it skips the migration and the operations that already ran. Port each
+at the same database and it skips the migration and the operations that already ran. The table that
+either framework creates is the same on SQLite and PostgreSQL. On MySQL, `processed_at` is `datetime(6)`
+when Go creates it and `timestamp` when PHP does: each framework's schema builder picks its own type for
+timestamp columns. Port each
 pending operation's `process()` body to an `onetime.Operation` with the same `Name` (the PHP file name
 without `.php`).
 
@@ -183,7 +186,9 @@ without `.php`).
 ## Testing
 
 ```shell
-go test ./...
+go test ./...                                                  # in-memory SQLite
+TEST_DATABASE_URL=postgres://postgres@127.0.0.1/laravel go test ./...
+TEST_DATABASE_URL=mysql://root@127.0.0.1/laravel go test ./...
 ```
 
 ## License
