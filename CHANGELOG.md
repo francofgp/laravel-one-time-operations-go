@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.2
+
+- Mistakes on the command line (`--sync --async`, an empty tag, an unknown operation or filter, a bad
+  operation name, a stub or list `operations:make` can't use) print the PHP package's message and exit with
+  status 1 without being reported to the application's error tracker. Failing operations are still reported.
+- `operations:process --isolated=<status>` exits with that status when another run holds the lock, and the
+  message and lock name are Laravel PHP's (`The [operations:process] command is already running.`).
+- `make:operation` is an alias of `operations:make`, as in PHP, instead of a second command.
+- `operations:make` only adds to the package-level `All`, keeps the list file's permissions (a new one gets
+  0644), and refuses an `All` that only a test file declares.
+- `ONE_TIME_OPERATIONS_DIRECTORY` has to be beneath the application's base path: an absolute path or `..`
+  stops the application from starting.
+- CI runs govulncheck, and the module builds with Go 1.27.5 (`toolchain`), which fixes the standard library
+  vulnerabilities of earlier 1.27 releases.
+- README: a deployment script, and more differences from the PHP package.
+
 ## v0.1.1
 
 - `operations:make` reads the whole operations package: it finds `All` in any file, starts the list in the

@@ -20,10 +20,13 @@ jobs:
         run: |
           go mod tidy -diff
           go mod verify
+          go -C scripts/check-module-archive mod tidy -diff
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - name: Check module archive
         run: go -C scripts/check-module-archive run .
+      - name: Check for vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   test:
     runs-on: ubuntu-latest

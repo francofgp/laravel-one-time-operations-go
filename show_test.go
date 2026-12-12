@@ -43,3 +43,19 @@ func TestShowWithoutOperations(t *testing.T) {
 
 	client.Command("operations:show").AssertSuccessful().AssertErrorOutputContains("No operations found.")
 }
+
+func TestShowWithAFilterThatMatchesNothing(t *testing.T) {
+	var r recorder
+	client := newApp(t, []onetime.Operation{r.operation(fooBar)})
+
+	client.Command("operations:show disposed").AssertSuccessful().AssertErrorOutputContains("No operations found.").AssertOutputMissing(fooBar)
+}
+
+func TestShowARowWithoutAProcessingTime(t *testing.T) {
+	client := newApp(t, nil)
+	if err := db.Table("operations").Insert(client.Context(), db.Values{"name": nullTag, "dispatched": "sync", "processed_at": nil}); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Command("operations:show").AssertSuccessful().AssertOutputContains(nullTag).AssertOutputContains("DISPOSED")
+}

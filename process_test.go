@@ -116,18 +116,22 @@ func TestProcessingOneOperationByName(t *testing.T) {
 	if ran := r.names(); !slices.Equal(ran, []string{fooBar}) {
 		t.Fatalf("ran %v", ran)
 	}
+	client.Command("operations:process " + narfPuit + ".go").AssertSuccessful()
+	if ran := r.names(); !slices.Equal(ran, []string{fooBar, narfPuit}) {
+		t.Fatalf("ran %v", ran)
+	}
 
 	client.Command("operations:process "+fooBar, laraveltest.Answer("Operation was processed before. Process it again?", "no")).
 		AssertSuccessful().
 		AssertErrorOutputContains("Operation aborted.")
-	client.AssertDatabaseCount("operations", 1)
+	client.AssertDatabaseCount("operations", 2)
 
 	client.Command("operations:process "+fooBar, laraveltest.Answer("Operation was processed before. Process it again?", "yes")).
 		AssertSuccessful()
-	if ran := r.names(); !slices.Equal(ran, []string{fooBar, fooBar}) {
+	if ran := r.names(); !slices.Equal(ran, []string{fooBar, narfPuit, fooBar}) {
 		t.Fatalf("ran %v", ran)
 	}
-	client.AssertDatabaseCount("operations", 2)
+	client.AssertDatabaseCount("operations", 3)
 
 	client.Command("operations:process 2015_10_21_072800_missing").
 		AssertFailed().
@@ -174,6 +178,7 @@ func TestProcessingWithTags(t *testing.T) {
 
 	client.Command("operations:process --test --tag=narfpuit --tag=foobar").
 		AssertSuccessful().
+		AssertErrorOutputContains("Processing operations with tags (narfpuit,foobar).").
 		AssertOutputContains(fooBar).
 		AssertOutputContains(narfPuit).
 		AssertOutputMissing(nullTag)
@@ -190,7 +195,7 @@ func TestAFailingSyncOperationStopsProcessingAndIsNotRecorded(t *testing.T) {
 	broken := onetime.Operation{Name: fooBar, Sync: true, Process: func(context.Context) error { return errors.New("the API is down") }}
 	client := newApp(t, []onetime.Operation{broken, r.operation(narfPuit, runSync)})
 
-	client.Command("operations:process").AssertFailed().AssertErrorOutputContains("the API is down")
+	client.Command("operations:process").AssertFailed().AssertErrorOutputContains("the API is down").AssertOutputContains(fooBar + " FAIL")
 
 	client.AssertDatabaseEmpty("operations")
 	if ran := r.names(); len(ran) != 0 {
@@ -202,13 +207,13 @@ func TestTheIsolatedFlagSkipsWhileAnotherProcessRuns(t *testing.T) {
 	var r recorder
 	client := newApp(t, []onetime.Operation{r.operation(fooBar, runSync)})
 
-	lock := cache.Lock("onetime:operations:process", time.Minute)
+	lock := cache.Lock("framework/command-operations:process", time.Minute)
 	if acquired, err := lock.Acquire(client.Context()); err != nil || !acquired {
 		t.Fatalf("couldn't take the lock: %v", err)
 	}
 	client.Command("operations:process --isolated").
 		AssertSuccessful().
-		AssertErrorOutputContains("The command is already running in another process.")
+		AssertErrorOutputContains("The [operations:process] command is already running.")
 	client.AssertDatabaseEmpty("operations")
 
 	if _, err := lock.Release(client.Context()); err != nil {
@@ -275,7 +280,51 @@ func TestTheIsolatedFlagKeepsTheCommandsError(t *testing.T) {
 
 	client.Command("operations:process --isolated").AssertFailed().AssertErrorOutputContains("the API is down")
 
-	if locked, err := cache.Lock("onetime:operations:process", time.Minute).IsLocked(client.Context()); err != nil || locked {
+	if locked, err := cache.Lock("framework/command-operations:process", time.Minute).IsLocked(client.Context()); err != nil || locked {
 		t.Fatalf("the lock is still held (%v)", err)
 	}
+}
+
+func TestTheIsolatedFlagCanExitWithAStatus(t *testing.T) {
+	var r recorder
+	client := newApp(t, []onetime.Operation{r.operation(fooBar, runSync)})
+	lock := cache.Lock("framework/command-operations:process", time.Minute)
+	if acquired, err := lock.Acquire(client.Context()); err != nil || !acquired {
+		t.Fatalf("couldn't take the lock: %v", err)
+	}
+
+	client.Command("operations:process --isolated=12").
+		AssertExitCode(12).
+		AssertErrorOutputContains("The [operations:process] command is already running.")
+	client.Command("operations:process --isolated=true").AssertSuccessful()
+	client.Command("operations:process --isolated=maybe").AssertExitCode(2)
+
+	if _, err := lock.Release(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	client.Command("operations:process --isolated=12").AssertSuccessful()
+	client.AssertDatabaseCount("operations", 1)
+}
+
+func TestMistakesOnTheCommandLineAreNotReported(t *testing.T) {
+	var r recorder
+	client := newApp(t, []onetime.Operation{r.operation(fooBar, runSync)})
+
+	client.Command("operations:process --sync --async").AssertExitCode(1).AssertErrorOutputContains("Abort! Process either with --sync or --async.")
+	client.Command("operations:process --tag=").AssertExitCode(1)
+	client.Command("operations:process 2015_10_21_072800_missing").AssertExitCode(1)
+	client.Command("operations:show stuff").AssertExitCode(1)
+	client.Command("operations:make 123").AssertExitCode(1)
+
+	client.AssertNothingReported()
+}
+
+func TestAFailingOperationIsReported(t *testing.T) {
+	down := errors.New("the API is down")
+	broken := onetime.Operation{Name: fooBar, Sync: true, Process: func(context.Context) error { return down }}
+	client := newApp(t, []onetime.Operation{broken})
+
+	client.Command("operations:process").AssertExitCode(1)
+
+	client.AssertReported(down)
 }

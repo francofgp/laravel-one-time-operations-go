@@ -139,3 +139,25 @@ func TestAMissingConnectionStopsTheApplicationFromStarting(t *testing.T) {
 		t.Fatalf("got %v, want an error about the connection", err)
 	}
 }
+
+func TestTheDispatchedColumnOnlyTakesSyncOrAsync(t *testing.T) {
+	client := newApp(t, nil)
+
+	err := db.Table("operations").Insert(client.Context(), db.Values{"name": fooBar, "dispatched": "later", "processed_at": nil})
+	if err == nil {
+		t.Fatal("the table took a dispatched value other than sync or async")
+	}
+}
+
+func TestADirectoryOutsideTheBasePathStopsTheApplicationFromStarting(t *testing.T) {
+	for _, directory := range []string{"../operations", "/srv/operations", "database/../../operations"} {
+		_, err := laravel.New(laravel.Options{
+			Config:   laraveltest.Config(),
+			Env:      config.NewEnv(map[string]string{"ONE_TIME_OPERATIONS_DIRECTORY": directory}),
+			Packages: []laravel.Package{onetime.New(nil)},
+		})
+		if err == nil || !strings.Contains(err.Error(), "ONE_TIME_OPERATIONS_DIRECTORY is set to") {
+			t.Errorf("%s: got %v, want an error about the directory", directory, err)
+		}
+	}
+}

@@ -13,6 +13,8 @@ describes what the commands do). Research, plan and evidence: `../Workbench/proj
 ## Structure
 
 - `onetime.go`: `Operation`, `Config`, `Package`, `New`, `From`, `Register` (startup checks).
+- `failure.go`: `failure`/`failf` for mistakes in the input or the application's files. Commands return them through
+  `exit`, which prints the message and exits 1 without reporting it, as PHP does. Real errors are returned as they are.
 - `store.go`: the operations table. `migrations/`: its migration (`migrations.Create(table)`, the PHP name in
   `migrations.Name`). `job.go`: `ProcessOperation`.
 - `process.go`, `show.go`, `make.go`: the commands. Each mirrors the PHP command of the same name.

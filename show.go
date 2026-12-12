@@ -2,7 +2,6 @@ package onetime
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -37,12 +36,16 @@ type showLine struct {
 }
 
 func (cmd *showCommand) Run(ctx context.Context, c *console.Console) error {
+	return exit(c, cmd.show(ctx, c))
+}
+
+func (cmd *showCommand) show(ctx context.Context, c *console.Console) error {
 	valid := []string{statusPending, statusProcessed, statusDisposed}
 	filters := make([]string, 0, len(c.Args))
 	for _, filter := range c.Args {
 		filter = strings.ToLower(filter)
 		if !slices.Contains(valid, filter) {
-			return fmt.Errorf("Given filter is not valid. Allowed filters: %s.", strings.Join(valid, "|"))
+			return failf("Given filter is not valid. Allowed filters: %s.", strings.Join(valid, "|"))
 		}
 		filters = append(filters, filter)
 	}

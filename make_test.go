@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -415,4 +416,113 @@ func TestMakeRemovesTheOperationWhenTheListCantBeWritten(t *testing.T) {
 		t.Error("the operation is left without a place in All")
 	}
 	client.Command("operations:make AwesomeOperation").AssertFailed().AssertErrorOutputMissing("already exists")
+}
+
+func TestMakeIgnoresAnAllInsideAFunction(t *testing.T) {
+	client, base := makeApp(t)
+	dir := filepath.Join(base, "operations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	source := "package operations\n\nimport onetime \"github.com/francofgp/laravel-one-time-operations-go\"\n\nfunc local() {\n\tvar All = []onetime.Operation{}\n\t_ = All\n}\n\nvar All = []onetime.Operation{}\n"
+	if err := os.WriteFile(filepath.Join(dir, "operations.go"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Command("operations:make AwesomeOperation").AssertSuccessful()
+
+	list := read(t, filepath.Join(dir, "operations.go"))
+	if !strings.Contains(list, "var All = []onetime.Operation{}\n\t_ = All") || !strings.Contains(list, "var All = []onetime.Operation{\n\tawesomeOperation,\n}") {
+		t.Errorf("the operation wasn't added to the package-level All:\n%s", list)
+	}
+}
+
+func TestMakeKeepsTheListsPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
+	client, base := makeApp(t)
+	dir := filepath.Join(base, "operations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	list := filepath.Join(dir, "operations.go")
+	if err := os.WriteFile(list, []byte("package operations\n\nimport onetime \"github.com/francofgp/laravel-one-time-operations-go\"\n\nvar All = []onetime.Operation{}\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(list, 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Command("operations:make AwesomeOperation").AssertSuccessful()
+
+	if info, err := os.Stat(list); err != nil || info.Mode().Perm() != 0o640 {
+		t.Fatalf("the list's permissions are %v (%v), want 0640", info.Mode().Perm(), err)
+	}
+}
+
+func TestMakeStartsANewListReadableByOthers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
+	client, base := makeApp(t)
+
+	client.Command("operations:make AwesomeOperation").AssertSuccessful()
+
+	if info, err := os.Stat(filepath.Join(base, "operations", "operations.go")); err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("the list's permissions are %v (%v), want 0644", info.Mode().Perm(), err)
+	}
+}
+
+func TestMakeRefusesAnAllDeclaredOnlyInATest(t *testing.T) {
+	client, base := makeApp(t)
+	dir := filepath.Join(base, "operations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "list_test.go"), []byte("package operations\n\nimport onetime \"github.com/francofgp/laravel-one-time-operations-go\"\n\nvar All = []onetime.Operation{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Command("operations:make AwesomeOperation").AssertFailed().AssertErrorOutputContains("`All` is declared only in `operations/list_test.go`, a test file")
+
+	if _, err := os.Stat(filepath.Join(dir, "operations.go")); err == nil {
+		t.Error("make started a second All")
+	}
+}
+
+func TestMakeRefusesAnOperationThatExists(t *testing.T) {
+	client, _ := makeApp(t)
+
+	client.Command("operations:make AwesomeOperation").AssertSuccessful()
+	client.Command("operations:make AwesomeOperation").
+		AssertFailed().
+		AssertErrorOutputContains("an operation already exists in `operations/2015_10_21_072800_awesome_operation.go`")
+}
+
+func TestMakeReportsFilesItCantRead(t *testing.T) {
+	t.Run("a Go file that doesn't parse", func(t *testing.T) {
+		client, base := makeApp(t)
+		dir := filepath.Join(base, "operations")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "broken.go"), []byte("package operations\n\nfunc {\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		client.Command("operations:make AwesomeOperation").AssertFailed().AssertErrorOutputContains("couldn't read")
+	})
+
+	t.Run("a stub that isn't a template", func(t *testing.T) {
+		client, base := makeApp(t)
+		if err := os.MkdirAll(filepath.Join(base, "stubs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(base, "stubs", "one-time-operation.go.stub"), []byte("package {{.Package\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		client.Command("operations:make AwesomeOperation").AssertFailed().AssertErrorOutputContains("couldn't read `stubs/one-time-operation.go.stub`")
+	})
 }

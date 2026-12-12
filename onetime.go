@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -54,8 +55,8 @@ type Operation struct {
 // Config is the package's settings.
 type Config struct {
 	// Directory is where operations:make writes operations, beneath the
-	// application's base path. ONE_TIME_OPERATIONS_DIRECTORY sets it, and it
-	// is operations unless set.
+	// application's base path: it can't be absolute or use ..
+	// ONE_TIME_OPERATIONS_DIRECTORY sets it, and it is operations unless set.
 	Directory string
 	// Table stores the processed operations. ONE_TIME_OPERATIONS_TABLE sets
 	// it, and it is operations unless set.
@@ -93,8 +94,9 @@ func From(ctx context.Context) *Package {
 
 // Register installs the package's migration, job, and commands. It returns an
 // error, which stops the application from starting, when two operations share
-// a name, an operation has no name or no Process function, or the configured
-// connection doesn't exist.
+// a name, an operation has no name or no Process function, the directory isn't
+// beneath the application's base path, or the configured connection doesn't
+// exist.
 func (p *Package) Register(app *laravel.Registrar) error {
 	env := app.Env()
 	cfg := Config{
@@ -125,6 +127,9 @@ func (p *Package) Register(app *laravel.Registrar) error {
 			byName[operation.Name] = operation
 		}
 	}
+	if !filepath.IsLocal(cfg.Directory) {
+		problems = append(problems, fmt.Errorf("ONE_TIME_OPERATIONS_DIRECTORY is set to %q: use a directory beneath the application's base path, without `..`", cfg.Directory))
+	}
 	if _, ok := app.Config().Database.Connections[cfg.Connection]; cfg.Connection != "" && !ok {
 		problems = append(problems, fmt.Errorf("ONE_TIME_OPERATIONS_CONNECTION is set to %q, which isn't a connection in config.Database.Connections", cfg.Connection))
 	}
@@ -143,8 +148,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 	app.Commands(
 		&processCommand{p: p},
 		&showCommand{p: p},
-		&makeCommand{p: p, name: "operations:make"},
-		&makeCommand{p: p, name: "make:operation"},
+		&makeCommand{p: p},
 	)
 
 	return nil

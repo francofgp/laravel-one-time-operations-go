@@ -139,11 +139,23 @@ laravel operations:process --queue=<name>       # dispatch to this queue
 laravel operations:process --tag=<tag>          # only operations with this tag (repeatable)
 laravel operations:process --test               # run without recording, so you can run it again
 laravel operations:process --isolated           # skip while another --isolated run holds the lock
+laravel operations:process --isolated=12        # skip it and exit with status 12
 ```
 
 `--isolated` takes a cache lock for up to an hour, so only one `--isolated` run processes operations at a
-time. If more than one server deploys at once, run `operations:process --isolated` on each: without it,
-every server dispatches the pending operations.
+time; another one prints "The [operations:process] command is already running." and exits with status 0,
+or with the status you give it. If more than one server deploys at once, run `operations:process --isolated`
+on each: without it, every server dispatches the pending operations. The lock is in the cache, so the
+servers need a shared cache store such as `database` or `redis`. A deployment script looks like this:
+
+```shell
+laravel migrate --force
+laravel operations:process --isolated
+```
+
+A mistake on the command line, such as `--sync --async` or an operation that doesn't exist, prints the PHP
+package's message and exits with status 1 without being reported to your error tracker. A failing
+operation is reported, as any error of the application.
 
 Operations run in name order, which is the order you created them in. An operation counts as
 processed once it is dispatched: like the PHP package, an asynchronous operation is recorded when its
@@ -162,7 +174,7 @@ laravel operations:show pending processed disposed
 
 | Variable | Default | Sets |
 | --- | --- | --- |
-| `ONE_TIME_OPERATIONS_DIRECTORY` | `operations` | Where `operations:make` writes operations, beneath the application's base path |
+| `ONE_TIME_OPERATIONS_DIRECTORY` | `operations` | Where `operations:make` writes operations, beneath the application's base path (no absolute paths or `..`) |
 | `ONE_TIME_OPERATIONS_TABLE` | `operations` | The table that records processed operations |
 | `ONE_TIME_OPERATIONS_CONNECTION` | the default connection | The database connection of that table, one of `config.Database.Connections` |
 
@@ -193,7 +205,10 @@ without `.php`).
 
 - **Operations are compiled code.** PHP finds operations by reading the operations directory. In Go
   they live in the `All` list, which `operations:make` keeps up to date, as `make:migration` does for
-  migrations in Laravel for Go.
+  migrations in Laravel for Go. To dispose of an operation, take it out of `All` (and delete its file)
+  instead of only deleting the file.
+- **Settings come from the environment or `New`.** There's no `config/one-time-operations.php` to
+  publish: set `ONE_TIME_OPERATIONS_*` or pass a function to `onetime.New`.
 - **`Process` takes a `ctx` and returns an error.** A failing synchronous operation stops
   `operations:process` and isn't recorded.
 - **`Sync` instead of `$async`.** Go's zero value is `false`, so operations are asynchronous by
@@ -212,7 +227,11 @@ without `.php`).
   `…_narf-puit`.
 - **The custom stub is `stubs/one-time-operation.go.stub`**, a `text/template` of Go code, instead of
   PHP's `stubs/one-time-operation.stub`.
-- **`--tag` needs a value.** `--tag` alone is a command-line error instead of the "empty tags" error.
+- **`--tag` needs a value.** `--tag` alone is a command-line error instead of the "empty tags" error,
+  and `--tag=0` is a tag named `0`, where PHP treats it as empty.
+- **`.php` and `.go` are taken off a name** in `operations:process <name>`. PHP's `rtrim('.php')` takes
+  off any trailing `.`, `p` and `h` characters, so a name such as `..._refresh` loses its last letter
+  there; Go doesn't copy that.
 - **`operations:show` prints a table.**
 
 `parity.toml` lists every ability of the PHP package and the test that covers it.

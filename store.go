@@ -44,9 +44,10 @@ func (p *Package) allRecords(ctx context.Context) ([]row, error) {
 	return db.Table(p.cfg.Table).OrderBy("id").Get[row](p.on(ctx))
 }
 
-// processed returns the latest row for the operation named name.
+// processed returns the first row for the operation named name, as the PHP
+// package's Operation::whereName($name)->first() does.
 func (p *Package) processed(ctx context.Context, name string) (row, bool, error) {
-	records, err := db.Table(p.cfg.Table).WhereEq("name", name).OrderByDesc("id").Get[row](p.on(ctx))
+	records, err := db.Table(p.cfg.Table).WhereEq("name", name).OrderBy("id").Get[row](p.on(ctx))
 	if err != nil || len(records) == 0 {
 		return row{}, false, err
 	}
@@ -54,8 +55,9 @@ func (p *Package) processed(ctx context.Context, name string) (row, bool, error)
 	return records[0], true, nil
 }
 
-// store records that the operation named name was dispatched. Like the PHP
-// package, it writes a new row each time.
+// store records that the operation named name was dispatched, adding a row
+// each time. The PHP package's firstOrCreate adds one too, unless a row with
+// the same mode exists from the same second.
 func (p *Package) store(ctx context.Context, name string, async bool) error {
 	dispatched := dispatchedSync
 	if async {

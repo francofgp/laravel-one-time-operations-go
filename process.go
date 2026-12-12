@@ -2,10 +2,10 @@ package onetime
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,17 +15,52 @@ import (
 	"go.laravel.com/queue"
 )
 
-// isolationLock is the cache lock that operations:process --isolated holds.
-const isolationLock = "onetime:operations:process"
+// isolationLock is the cache lock that operations:process --isolated holds,
+// named as Laravel PHP names a command's isolation lock.
+const isolationLock = "framework/command-operations:process"
+
+// isolation is the --isolated flag. Like Laravel PHP's, it may be given alone,
+// or with the status to exit with when another instance holds the lock, as in
+// --isolated=12.
+type isolation struct {
+	on     bool
+	status int
+}
+
+func (i *isolation) String() string {
+	if !i.on {
+		return "false"
+	}
+
+	return strconv.Itoa(i.status)
+}
+
+func (i *isolation) Set(value string) error {
+	switch on, err := strconv.ParseBool(value); {
+	case err == nil:
+		*i = isolation{on: on}
+	default:
+		status, err := strconv.Atoi(value)
+		if err != nil || status < 0 {
+			return fmt.Errorf("--isolated takes no value or the status to exit with, not %q", value)
+		}
+		*i = isolation{on: true, status: status}
+	}
+
+	return nil
+}
+
+func (*isolation) IsBoolFlag() bool { return true }
 
 // processCommand is operations:process, a port of the PHP package's
 // OneTimeOperationsProcessCommand.
 type processCommand struct {
 	p *Package
 
-	test, async, sync, isolated bool
-	queue                       string
-	tags                        []string
+	test, async, sync bool
+	isolated          isolation
+	queue             string
+	tags              []string
 }
 
 func (*processCommand) Name() string { return "operations:process" }
@@ -43,7 +78,7 @@ func (cmd *processCommand) Flags(flags *flag.FlagSet) {
 		cmd.tags = append(cmd.tags, tag)
 		return nil
 	})
-	flags.BoolVar(&cmd.isolated, "isolated", false, "Do not run the command if another instance of it is already running")
+	flags.Var(&cmd.isolated, "isolated", "Do not run the command if another instance of the command is already running; =`status` exits with that status")
 }
 
 func (*processCommand) Arguments() []laravel.Argument {
@@ -51,18 +86,21 @@ func (*processCommand) Arguments() []laravel.Argument {
 }
 
 func (cmd *processCommand) Run(ctx context.Context, c *console.Console) error {
-	if !cmd.isolated {
-		return cmd.run(ctx, c)
+	if !cmd.isolated.on {
+		return exit(c, cmd.run(ctx, c))
 	}
 
 	ran, err := cache.Lock(isolationLock, time.Hour).Run(ctx, func(ctx context.Context) error {
 		return cmd.run(ctx, c)
 	})
 	if err != nil {
-		return err
+		return exit(c, err)
 	}
 	if !ran {
-		c.Warn("The command is already running in another process.")
+		c.Warnf("The [%s] command is already running.", cmd.Name())
+		if cmd.isolated.status != 0 {
+			return console.Exit(cmd.isolated.status)
+		}
 	}
 
 	return nil
@@ -73,10 +111,10 @@ func (cmd *processCommand) run(ctx context.Context, c *console.Console) error {
 		c.Warn("Testmode! Operation won't be tagged as `processed`.")
 	}
 	if slices.Contains(cmd.tags, "") {
-		return errors.New("Abort! Do not provide empty tags!")
+		return failure("Abort! Do not provide empty tags!")
 	}
 	if cmd.async && cmd.sync {
-		return errors.New("Abort! Process either with --sync or --async.")
+		return failure("Abort! Process either with --sync or --async.")
 	}
 	if len(c.Args) > 0 {
 		return cmd.processOne(ctx, c, c.Args[0])
@@ -89,7 +127,7 @@ func (cmd *processCommand) processOne(ctx context.Context, c *console.Console, n
 	name = strings.TrimSuffix(strings.TrimSuffix(name, ".php"), ".go")
 	operation, ok := cmd.p.Find(name)
 	if !ok {
-		return fmt.Errorf("Operation %s does not exist.", name)
+		return failf("Operation %s does not exist.", name)
 	}
 	_, processed, err := cmd.p.processed(ctx, name)
 	if err != nil {

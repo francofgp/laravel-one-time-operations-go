@@ -22,6 +22,7 @@ import (
 	"strings"
 	"text/template"
 	"unicode"
+	"unicode/utf8"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/console"
@@ -41,13 +42,13 @@ var identifier = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
 // PHP package's OneTimeOperationsMakeCommand. It writes an operation's file
 // and adds the operation to All, as make:migration does for migrations.
 type makeCommand struct {
-	p    *Package
-	name string
+	p *Package
 
 	essential bool
 }
 
-func (cmd *makeCommand) Name() string    { return cmd.name }
+func (*makeCommand) Name() string        { return "operations:make" }
+func (*makeCommand) Aliases() []string   { return []string{"make:operation"} }
 func (*makeCommand) Description() string { return "Create a new one-time operation" }
 
 func (cmd *makeCommand) Flags(flags *flag.FlagSet) {
@@ -60,10 +61,14 @@ func (*makeCommand) Arguments() []laravel.Argument {
 }
 
 func (cmd *makeCommand) Run(ctx context.Context, c *console.Console) error {
+	return exit(c, cmd.make(ctx, c))
+}
+
+func (cmd *makeCommand) make(ctx context.Context, c *console.Console) error {
 	snake := str.Snake(strings.TrimSuffix(strings.TrimSuffix(c.Args[0], ".php"), ".go"))
 	variable := str.Camel(snake)
 	if !identifier.MatchString(variable) || token.IsKeyword(variable) {
-		return fmt.Errorf("operation name `%s` needs to start with a letter and have only letters, digits, dashes, and underscores", c.Args[0])
+		return failf("operation name `%s` needs to start with a letter and have only letters, digits, dashes, and underscores", c.Args[0])
 	}
 	name := date.Now(ctx).UTC().Format("2006_01_02_150405") + "_" + snake
 
@@ -74,6 +79,9 @@ func (cmd *makeCommand) Run(ctx context.Context, c *console.Console) error {
 	pkg, err := scanPackage(dir)
 	if err != nil {
 		return err
+	}
+	if strings.HasSuffix(pkg.allFile, "_test.go") {
+		return failf("`All` is declared only in `%s`, a test file: declare it in a file that `bootstrap/app.go` can import", display(cmd.p.cfg.Directory, filepath.Base(pkg.allFile)))
 	}
 	for base, n := variable, 2; pkg.declared[variable]; n++ {
 		variable = fmt.Sprintf("%s%d", base, n)
@@ -89,7 +97,7 @@ func (cmd *makeCommand) Run(ctx context.Context, c *console.Console) error {
 	file := filepath.Join(dir, name+".go")
 	err = createFile(file, source)
 	if errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("an operation already exists in `%s`", display(cmd.p.cfg.Directory, name+".go"))
+		return failf("an operation already exists in `%s`", display(cmd.p.cfg.Directory, name+".go"))
 	}
 	if err != nil {
 		return err
@@ -128,16 +136,22 @@ func createFile(path string, data []byte) error {
 }
 
 // replaceFile writes data to path through a temporary file in the same
-// directory, so a failed write never leaves path half written.
+// directory, so a failed write never leaves path half written. The file keeps
+// its permissions, and a new one gets 0644.
 func replaceFile(path string, data []byte) error {
-	if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o200 == 0 {
-		return fmt.Errorf("`%s` is read-only", path)
+	perm := fs.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		perm = info.Mode().Perm()
+		if perm&0o200 == 0 {
+			return failf("`%s` is read-only", path)
+		}
 	}
 	temp, err := os.CreateTemp(filepath.Dir(path), ".operations-*.tmp")
 	if err != nil {
 		return err
 	}
 	_, err = temp.Write(data)
+	err = errors.Join(err, temp.Chmod(perm))
 	if err = errors.Join(err, temp.Close()); err == nil {
 		err = os.Rename(temp.Name(), path)
 	}
@@ -177,7 +191,7 @@ func scanPackage(dir string) (goPackage, error) {
 	for _, path := range paths {
 		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
 		if err != nil {
-			return pkg, fmt.Errorf("couldn't read `%s`: %w", path, err)
+			return pkg, failf("couldn't read `%s`: %v", path, err)
 		}
 		if pkg.name == "" && !strings.HasSuffix(path, "_test.go") {
 			pkg.name = file.Name.Name
@@ -253,23 +267,11 @@ func addToAll(path, pkg, variable string) (list, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, source, parser.SkipObjectResolution)
 	if err != nil {
-		return list{}, fmt.Errorf("couldn't read `%s`: %w", path, err)
+		return list{}, failf("couldn't read `%s`: %v", path, err)
 	}
-	var all *ast.CompositeLit
-	ast.Inspect(file, func(node ast.Node) bool {
-		spec, ok := node.(*ast.ValueSpec)
-		if !ok || all != nil {
-			return all == nil
-		}
-		for i, ident := range spec.Names {
-			if ident.Name == "All" && i < len(spec.Values) {
-				all, _ = spec.Values[i].(*ast.CompositeLit)
-			}
-		}
-		return false
-	})
+	all := topLevelAll(file)
 	if all == nil {
-		return list{}, fmt.Errorf("couldn't find `var All = []onetime.Operation{...}` in `%s`", path)
+		return list{}, failf("couldn't find `var All = []onetime.Operation{...}` in `%s`", path)
 	}
 
 	at := fset.Position(all.Rbrace).Offset
@@ -290,6 +292,28 @@ func addToAll(path, pkg, variable string) (list, error) {
 	}
 
 	return list{path: path, pkg: file.Name.Name, contents: contents}, nil
+}
+
+// topLevelAll returns the composite literal assigned to the package-level All
+// in file, or nil. A variable named All inside a function doesn't count.
+func topLevelAll(file *ast.File) *ast.CompositeLit {
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			spec := spec.(*ast.ValueSpec)
+			for i, ident := range spec.Names {
+				if ident.Name == "All" && i < len(spec.Values) {
+					all, _ := spec.Values[i].(*ast.CompositeLit)
+					return all
+				}
+			}
+		}
+	}
+
+	return nil
 }
 
 // hasComma reports whether the Go source between a list's last element and its
@@ -315,7 +339,7 @@ func packageName(dir string) string {
 		}
 		return -1
 	}, filepath.Base(dir))
-	if name == "" || !unicode.IsLetter(rune(name[0])) {
+	if first, _ := utf8.DecodeRuneInString(name); !unicode.IsLetter(first) {
 		return "operations"
 	}
 
@@ -365,15 +389,15 @@ func (cmd *makeCommand) stub(data stubData) ([]byte, error) {
 	}
 	tmpl, err := template.New(stubFile).Parse(string(layout))
 	if err != nil {
-		return nil, fmt.Errorf("couldn't read `%s`: %w", stubFile, err)
+		return nil, failf("couldn't read `%s`: %v", stubFile, err)
 	}
 	var out bytes.Buffer
 	if err := tmpl.Execute(&out, data); err != nil {
-		return nil, fmt.Errorf("couldn't fill `%s`: %w", stubFile, err)
+		return nil, failf("couldn't fill `%s`: %v", stubFile, err)
 	}
 	source, err := format.Source(out.Bytes())
 	if err != nil {
-		return nil, fmt.Errorf("`%s` doesn't make valid Go: %w", stubFile, err)
+		return nil, failf("`%s` doesn't make valid Go: %v", stubFile, err)
 	}
 
 	return source, nil

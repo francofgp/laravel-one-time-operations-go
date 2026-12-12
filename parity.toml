@@ -9,18 +9,19 @@ url = "https://github.com/TimoKoerber/laravel-one-time-operations"
 
 [parity]
 level = "full"
-verified = 2026-12-11
+verified = 2026-12-12
 
 [[ability]]
 id = "operations-table"
 upstream = "operations table (id, name, dispatched sync|async, processed_at) created by its migration"
 status = "covered"
-tests = ["onetime_test.go::TestTheTableMatchesThePHPPackage"]
+tests = ["onetime_test.go::TestTheTableMatchesThePHPPackage", "onetime_test.go::TestTheDispatchedColumnOnlyTakesSyncOrAsync"]
 
 [[ability]]
 id = "config"
-upstream = "config: directory and table"
-status = "covered"
+upstream = "config: directory and table, in a published config/one-time-operations.php"
+status = "diverged"
+# Settings come from ONE_TIME_OPERATIONS_* or a function passed to onetime.New; there's no config file to publish.
 tests = ["onetime_test.go::TestTheTableNameComesFromTheEnvironment", "onetime_test.go::TestConfigureChangesTheSettings", "make_test.go::TestMakeUsesTheConfiguredDirectory"]
 
 [[ability]]
@@ -48,7 +49,7 @@ tests = ["make_test.go::TestMakeAddsToTheEndOfTheList"]
 id = "make"
 upstream = "operations:make <name> writes a dated operation file"
 status = "covered"
-tests = ["make_test.go::TestMakeWritesTheOperationAndStartsTheList", "make_test.go::TestMakeGivesARepeatedNameItsOwnVariable", "make_test.go::TestMakeFindsAllInAnotherFile", "make_test.go::TestMakeAddsToAListWithoutATrailingCommaOrWithComments", "make_test.go::TestMakeDoesNotShadowPredeclaredIdentifiers", "make_test.go::TestMakeCountsTheNamesOfTheTestsInThePackage", "make_test.go::TestMakeStartsTheListInTheDirectorysPackage", "make_test.go::TestMakeIgnoresACommaInAComment", "make_test.go::TestMakeReadsAPackageWithOnlyTests", "make_test.go::TestMakeRemovesTheOperationWhenTheListCantBeWritten"]
+tests = ["make_test.go::TestMakeWritesTheOperationAndStartsTheList", "make_test.go::TestMakeGivesARepeatedNameItsOwnVariable", "make_test.go::TestMakeFindsAllInAnotherFile", "make_test.go::TestMakeAddsToAListWithoutATrailingCommaOrWithComments", "make_test.go::TestMakeDoesNotShadowPredeclaredIdentifiers", "make_test.go::TestMakeCountsTheNamesOfTheTestsInThePackage", "make_test.go::TestMakeStartsTheListInTheDirectorysPackage", "make_test.go::TestMakeIgnoresACommaInAComment", "make_test.go::TestMakeReadsAPackageWithOnlyTests", "make_test.go::TestMakeRemovesTheOperationWhenTheListCantBeWritten", "make_test.go::TestMakeIgnoresAnAllInsideAFunction", "make_test.go::TestMakeKeepsTheListsPermissions", "make_test.go::TestMakeRefusesAnAllDeclaredOnlyInATest", "make_test.go::TestMakeRefusesAnOperationThatExists", "make_test.go::TestMakeReportsFilesItCantRead"]
 
 [[ability]]
 id = "make-custom-stub"
@@ -91,7 +92,7 @@ tests = ["process_test.go::TestTheQueueFlagOverridesTheOperationsQueue"]
 id = "process-tag"
 upstream = "operations:process --tag=* filters by tag and rejects empty tags"
 status = "covered"
-tests = ["process_test.go::TestProcessingWithTags"]
+tests = ["process_test.go::TestProcessingWithTags", "process_test.go::TestMistakesOnTheCommandLineAreNotReported"]
 
 [[ability]]
 id = "process-test"
@@ -109,16 +110,16 @@ tests = ["process_test.go::TestProcessingOneOperationByName", "process_test.go::
 id = "process-isolated"
 upstream = "operations:process --isolated (Isolatable)"
 status = "covered"
-tests = ["process_test.go::TestTheIsolatedFlagSkipsWhileAnotherProcessRuns", "process_test.go::TestTheIsolatedFlagKeepsTheCommandsError"]
+tests = ["process_test.go::TestTheIsolatedFlagSkipsWhileAnotherProcessRuns", "process_test.go::TestTheIsolatedFlagKeepsTheCommandsError", "process_test.go::TestTheIsolatedFlagCanExitWithAStatus"]
 
 [[ability]]
 id = "job"
 upstream = "OneTimeOperationProcessJob runs the operation by name"
 status = "covered"
-tests = ["process_test.go::TestTheJobRunsTheOperation"]
+tests = ["process_test.go::TestTheJobRunsTheOperation", "process_test.go::TestAFailingOperationIsReported"]
 
 [[ability]]
 id = "show"
 upstream = "operations:show lists pending, processed and disposed operations, with filters"
 status = "covered"
-tests = ["show_test.go::TestShowListsEveryStatus", "show_test.go::TestShowWithoutOperations", "process_test.go::TestProcessRecordsWhenEachRunHappened"]
+tests = ["show_test.go::TestShowListsEveryStatus", "show_test.go::TestShowWithoutOperations", "process_test.go::TestProcessRecordsWhenEachRunHappened", "show_test.go::TestShowWithAFilterThatMatchesNothing", "show_test.go::TestShowARowWithoutAProcessingTime"]
