@@ -12,9 +12,9 @@ import (
 
 // The statuses that operations:show lists and filters by.
 const (
-	StatusPending   = "pending"
-	StatusProcessed = "processed"
-	StatusDisposed  = "disposed"
+	statusPending   = "pending"
+	statusProcessed = "processed"
+	statusDisposed  = "disposed"
 )
 
 // showCommand is operations:show, a port of the PHP package's
@@ -28,8 +28,8 @@ func (*showCommand) Arguments() []laravel.Argument {
 	return []laravel.Argument{{Name: "filter", Description: "List of filters: pending|processed|disposed", Many: true}}
 }
 
-// Line is an operation as operations:show lists it.
-type Line struct {
+// showLine is an operation as operations:show lists it.
+type showLine struct {
 	Name        string
 	Status      string
 	ProcessedAt string
@@ -37,7 +37,7 @@ type Line struct {
 }
 
 func (cmd *showCommand) Run(ctx context.Context, c *console.Console) error {
-	valid := []string{StatusPending, StatusProcessed, StatusDisposed}
+	valid := []string{statusPending, statusProcessed, statusDisposed}
 	filters := make([]string, 0, len(c.Args))
 	for _, filter := range c.Args {
 		filter = strings.ToLower(filter)
@@ -47,12 +47,12 @@ func (cmd *showCommand) Run(ctx context.Context, c *console.Console) error {
 		filters = append(filters, filter)
 	}
 
-	lines, err := cmd.p.Lines(ctx)
+	lines, err := cmd.p.listLines(ctx)
 	if err != nil {
 		return err
 	}
 	if len(filters) > 0 {
-		lines = slices.DeleteFunc(lines, func(line Line) bool { return !slices.Contains(filters, line.Status) })
+		lines = slices.DeleteFunc(lines, func(line showLine) bool { return !slices.Contains(filters, line.Status) })
 	}
 	if len(lines) == 0 {
 		c.Info("No operations found.")
@@ -68,26 +68,26 @@ func (cmd *showCommand) Run(ctx context.Context, c *console.Console) error {
 	return nil
 }
 
-// Lines returns every operation with its status: first the disposed ones
+// listLines returns every operation with its status: first the disposed ones
 // (rows whose operation is no longer in the list), then the list's operations
 // in name order, as the PHP package's operations:show does.
-func (p *Package) Lines(ctx context.Context) ([]Line, error) {
-	records, err := p.Records(ctx)
+func (p *Package) listLines(ctx context.Context) ([]showLine, error) {
+	records, err := p.allRecords(ctx)
 	if err != nil {
 		return nil, err
 	}
-	latest := make(map[string]Record, len(records))
-	var lines []Line
+	latest := make(map[string]row, len(records))
+	var lines []showLine
 	for _, record := range records {
 		latest[record.Name] = record
 		if _, ok := p.byName[record.Name]; !ok {
-			lines = append(lines, Line{Name: record.Name, Status: StatusDisposed, ProcessedAt: formatTime(record)})
+			lines = append(lines, showLine{Name: record.Name, Status: statusDisposed, ProcessedAt: formatTime(record)})
 		}
 	}
 	for _, operation := range p.operations {
-		line := Line{Name: operation.Name, Status: StatusPending, Tag: operation.Tag}
+		line := showLine{Name: operation.Name, Status: statusPending, Tag: operation.Tag}
 		if record, ok := latest[operation.Name]; ok {
-			line.Status, line.ProcessedAt = StatusProcessed, formatTime(record)
+			line.Status, line.ProcessedAt = statusProcessed, formatTime(record)
 		}
 		lines = append(lines, line)
 	}
@@ -95,7 +95,7 @@ func (p *Package) Lines(ctx context.Context) ([]Line, error) {
 	return lines, nil
 }
 
-func formatTime(record Record) string {
+func formatTime(record row) string {
 	if record.ProcessedAt == nil {
 		return ""
 	}

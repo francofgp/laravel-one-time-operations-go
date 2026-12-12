@@ -58,9 +58,10 @@ type Config struct {
 	// Table stores the processed operations. ONE_TIME_OPERATIONS_TABLE sets
 	// it, and it is operations unless set.
 	Table string
-	// Connection names the database connection of the table.
-	// ONE_TIME_OPERATIONS_CONNECTION sets it, and the application's default
-	// connection is used unless set.
+	// Connection names the database connection of the table, one of
+	// config.Database.Connections. ONE_TIME_OPERATIONS_CONNECTION sets it,
+	// and the application's default connection is used unless set. Create
+	// the table there with migrate --database=<name>.
 	Connection string
 }
 
@@ -90,7 +91,8 @@ func From(ctx context.Context) *Package {
 
 // Register installs the package's migration, job, and commands. It returns an
 // error, which stops the application from starting, when two operations share
-// a name or an operation has no name or no Process function.
+// a name, an operation has no name or no Process function, or the configured
+// connection doesn't exist.
 func (p *Package) Register(app *laravel.Registrar) error {
 	env := app.Env()
 	cfg := Config{
@@ -120,6 +122,9 @@ func (p *Package) Register(app *laravel.Registrar) error {
 		if operation.Name != "" {
 			byName[operation.Name] = operation
 		}
+	}
+	if _, ok := app.Config().Database.Connections[cfg.Connection]; cfg.Connection != "" && !ok {
+		problems = append(problems, fmt.Errorf("onetime: ONE_TIME_OPERATIONS_CONNECTION is set to %q, which isn't a connection in config.Database.Connections", cfg.Connection))
 	}
 	if err := errors.Join(problems...); err != nil {
 		return err

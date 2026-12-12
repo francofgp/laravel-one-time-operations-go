@@ -2,6 +2,7 @@ package onetime_test
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -99,5 +100,40 @@ func TestConfigureChangesTheSettings(t *testing.T) {
 
 	if got := onetime.From(client.Context()).Config(); got.Directory != "database/operations" || got.Table != "operations" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestTheTableCanLiveOnANamedConnection(t *testing.T) {
+	url := "sqlite:" + filepath.ToSlash(filepath.Join(t.TempDir(), "operations.sqlite"))
+	var r recorder
+	client := newApp(t, []onetime.Operation{r.operation(fooBar, runSync)},
+		laraveltest.Env(map[string]string{"ONE_TIME_OPERATIONS_CONNECTION": "operations"}),
+		laraveltest.OptionFunc(func(_ testing.TB, options *laravel.Options) {
+			options.Configure = func(cfg *config.Config, _ *config.Env) {
+				cfg.Database.Connections = map[string]config.Connection{"operations": {URL: url}}
+			}
+		}))
+
+	client.Command("migrate --database=operations").AssertSuccessful()
+	client.Command("operations:process").AssertSuccessful()
+
+	named := db.Connection(client.Context(), "operations")
+	names, err := db.Table("operations").Pluck[string](named, "name")
+	if err != nil || len(names) != 1 || names[0] != fooBar {
+		t.Fatalf("the named connection has %v (%v), want %s", names, err, fooBar)
+	}
+	client.AssertDatabaseEmpty("operations")
+	client.Command("operations:show processed").AssertSuccessful().AssertOutputContains(fooBar)
+}
+
+func TestAMissingConnectionStopsTheApplicationFromStarting(t *testing.T) {
+	_, err := laravel.New(laravel.Options{
+		Config:   laraveltest.Config(),
+		Env:      config.NewEnv(map[string]string{"ONE_TIME_OPERATIONS_CONNECTION": "reporting"}),
+		Packages: []laravel.Package{onetime.New(nil)},
+	})
+
+	if err == nil || !strings.Contains(err.Error(), `ONE_TIME_OPERATIONS_CONNECTION is set to "reporting"`) {
+		t.Fatalf("got %v, want an error about the connection", err)
 	}
 }

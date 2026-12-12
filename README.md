@@ -79,8 +79,9 @@ var backfillSlugs = onetime.Operation{
 	// Sync processes the operation right away instead of dispatching it
 	// to the queue.
 	Sync: false,
-	// Queue is the queue that the job will be dispatched to.
-	Queue: "default",
+	// Queue is the queue that the job will be dispatched to. Empty uses
+	// the queue connection's default queue.
+	Queue: "",
 	// Tag is a name that this operation can be filtered by.
 	Tag: "",
 	// Process processes the operation.
@@ -110,8 +111,12 @@ laravel operations:process --async              # dispatch every operation to th
 laravel operations:process --queue=<name>       # dispatch to this queue
 laravel operations:process --tag=<tag>          # only operations with this tag (repeatable)
 laravel operations:process --test               # run without recording, so you can run it again
-laravel operations:process --isolated           # skip if another operations:process is running
+laravel operations:process --isolated           # skip while another --isolated run holds the lock
 ```
+
+`--isolated` takes a cache lock for up to an hour, so only one `--isolated` run processes operations at a
+time. If more than one server deploys at once, run `operations:process --isolated` on each: without it,
+every server dispatches the pending operations.
 
 Operations run in name order, which is the order you created them in. An operation counts as
 processed once it is dispatched: like the PHP package, an asynchronous operation is recorded when its
@@ -132,9 +137,13 @@ laravel operations:show pending processed disposed
 | --- | --- | --- |
 | `ONE_TIME_OPERATIONS_DIRECTORY` | `operations` | Where `operations:make` writes operations, beneath the application's base path |
 | `ONE_TIME_OPERATIONS_TABLE` | `operations` | The table that records processed operations |
-| `ONE_TIME_OPERATIONS_CONNECTION` | the default connection | The database connection of that table |
+| `ONE_TIME_OPERATIONS_CONNECTION` | the default connection | The database connection of that table, one of `config.Database.Connections` |
 
-You may also change them in code:
+Migrations in Laravel for Go run on the connection that `migrate` targets, so when the table lives on a
+named connection, create it there with `laravel migrate --database=<name>`. A connection that isn't in
+`config.Database.Connections` stops the application from starting.
+
+You may also change the settings in code:
 
 ```go
 onetime.New(operations.All, func(cfg *onetime.Config) {
@@ -159,6 +168,13 @@ without `.php`).
   `operations:process` and isn't recorded.
 - **`Sync` instead of `$async`.** Go's zero value is `false`, so operations are asynchronous by
   default, as in PHP.
+- **The table's connection.** PHP's migration creates the table on the configured connection. In Go,
+  migrations run on the connection `migrate` targets, so a named connection needs
+  `migrate --database=<name>`.
+- **`Queue` is empty by default** and uses the queue connection's default queue. PHP's default is
+  `'default'`.
+- **`operations:make` keeps variable names unique.** Making `BackfillSlugs` twice gives the second one
+  `backfillSlugs2`, since each operation is a variable in the same Go package.
 - **`--tag` needs a value.** `--tag` alone is a command-line error instead of the "empty tags" error.
 - **`operations:show` prints a table.**
 

@@ -62,7 +62,7 @@ func TestMakeWritesTheOperationAndStartsTheList(t *testing.T) {
 		"var awesomeOperation = onetime.Operation{",
 		`Name: "2015_10_21_072800_awesome_operation",`,
 		"Sync: false,",
-		`Queue: "default",`,
+		`Queue: "",`,
 		`Tag: "",`,
 		"Process: func(ctx context.Context) error {",
 	} {
@@ -171,5 +171,54 @@ func TestMakeFailsWithoutAnAllList(t *testing.T) {
 
 	if _, err := os.Stat(filepath.Join(dir, "2015_10_21_072800_awesome_operation.go")); err == nil {
 		t.Fatal("the operation was written without a list to add it to")
+	}
+}
+
+func TestMakeGivesARepeatedNameItsOwnVariable(t *testing.T) {
+	client, base := makeApp(t)
+
+	client.Command("operations:make BackfillSlugs").AssertSuccessful()
+	client.Travel(time.Second)
+	client.Command("operations:make BackfillSlugs").AssertSuccessful()
+	client.Travel(time.Second)
+	client.Command("operations:make backfill_slugs").AssertSuccessful()
+	client.Travel(time.Second)
+	client.Command("operations:make context").AssertSuccessful()
+
+	dir := filepath.Join(base, "operations")
+	for file, variable := range map[string]string{
+		"2015_10_21_072800_backfill_slugs.go": "backfillSlugs",
+		"2015_10_21_072801_backfill_slugs.go": "backfillSlugs2",
+		"2015_10_21_072802_backfill_slugs.go": "backfillSlugs3",
+		"2015_10_21_072803_context.go":        "context2",
+	} {
+		if operation := read(t, filepath.Join(dir, file)); !strings.Contains(operation, "var "+variable+" = onetime.Operation{") {
+			t.Errorf("%s doesn't declare %s:\n%s", file, variable, operation)
+		}
+	}
+	list := read(t, filepath.Join(dir, "operations.go"))
+	if !strings.Contains(list, "\tbackfillSlugs,\n\tbackfillSlugs2,\n\tbackfillSlugs3,\n\tcontext2,\n}") {
+		t.Errorf("the list doesn't hold every operation:\n%s", list)
+	}
+}
+
+func TestMakeFindsAllInAnotherFile(t *testing.T) {
+	client, base := makeApp(t)
+	dir := filepath.Join(base, "operations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	existing := "package operations\n\nimport onetime \"github.com/francofgp/laravel-one-time-operations-go\"\n\nvar All = []onetime.Operation{}\n"
+	if err := os.WriteFile(filepath.Join(dir, "list.go"), []byte(existing), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Command("operations:make AwesomeOperation").AssertSuccessful().AssertErrorOutputMissing("Pass `")
+
+	if list := read(t, filepath.Join(dir, "list.go")); !strings.Contains(list, "var All = []onetime.Operation{\n\tawesomeOperation,\n}") {
+		t.Errorf("the operation wasn't added to list.go:\n%s", list)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "operations.go")); err == nil {
+		t.Error("make started a second list in operations.go")
 	}
 }

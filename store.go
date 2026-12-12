@@ -16,27 +16,29 @@ const MigrationName = "2023_02_28_000000_create_one_time_operations_table"
 
 // Values of the dispatched column.
 const (
-	DispatchedSync  = "sync"
-	DispatchedAsync = "async"
+	dispatchedSync  = "sync"
+	dispatchedAsync = "async"
 )
 
-// Record is a row of the operations table.
-type Record struct {
+// row is an entry of the operations table.
+type row struct {
 	ID          int64      `db:"id"`
 	Name        string     `db:"name"`
 	Dispatched  string     `db:"dispatched"`
 	ProcessedAt *time.Time `db:"processed_at"`
 }
 
-// migration creates the table with the PHP package's columns.
+// migration creates the table with the PHP package's columns. Like every
+// migration in Laravel for Go, it runs on the connection that migrate targets:
+// a table on a named connection needs migrate --database=<name>.
 func (p *Package) migration() db.Migration {
 	return db.Migration{
 		Name: MigrationName,
 		Run: func(ctx context.Context) error {
-			return schema.Create(p.on(ctx), p.cfg.Table, func(table *schema.Blueprint) {
+			return schema.Create(ctx, p.cfg.Table, func(table *schema.Blueprint) {
 				table.BigIncrements("id")
 				table.String("name")
-				table.Enum("dispatched", DispatchedSync, DispatchedAsync)
+				table.Enum("dispatched", dispatchedSync, dispatchedAsync)
 				table.Timestamp("processed_at").Nullable()
 			})
 		},
@@ -52,17 +54,17 @@ func (p *Package) on(ctx context.Context) context.Context {
 	return db.Connection(ctx, p.cfg.Connection)
 }
 
-// Records returns the rows of the operations table in the order they were
+// allRecords returns the rows of the operations table in the order they were
 // written.
-func (p *Package) Records(ctx context.Context) ([]Record, error) {
-	return db.Table(p.cfg.Table).OrderBy("id").Get[Record](p.on(ctx))
+func (p *Package) allRecords(ctx context.Context) ([]row, error) {
+	return db.Table(p.cfg.Table).OrderBy("id").Get[row](p.on(ctx))
 }
 
 // processed returns the latest row for the operation named name.
-func (p *Package) processed(ctx context.Context, name string) (Record, bool, error) {
-	records, err := db.Table(p.cfg.Table).WhereEq("name", name).OrderByDesc("id").Get[Record](p.on(ctx))
+func (p *Package) processed(ctx context.Context, name string) (row, bool, error) {
+	records, err := db.Table(p.cfg.Table).WhereEq("name", name).OrderByDesc("id").Get[row](p.on(ctx))
 	if err != nil || len(records) == 0 {
-		return Record{}, false, err
+		return row{}, false, err
 	}
 
 	return records[0], true, nil
@@ -71,9 +73,9 @@ func (p *Package) processed(ctx context.Context, name string) (Record, bool, err
 // store records that the operation named name was dispatched. Like the PHP
 // package, it writes a new row each time.
 func (p *Package) store(ctx context.Context, name string, async bool) error {
-	dispatched := DispatchedSync
+	dispatched := dispatchedSync
 	if async {
-		dispatched = DispatchedAsync
+		dispatched = dispatchedAsync
 	}
 
 	return db.Table(p.cfg.Table).Insert(p.on(ctx), db.Values{
@@ -85,7 +87,7 @@ func (p *Package) store(ctx context.Context, name string, async bool) error {
 
 // pending returns the operations without a row, in name order.
 func (p *Package) pending(ctx context.Context) ([]Operation, error) {
-	records, err := p.Records(ctx)
+	records, err := p.allRecords(ctx)
 	if err != nil {
 		return nil, err
 	}

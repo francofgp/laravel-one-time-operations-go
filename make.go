@@ -2,6 +2,7 @@ package onetime
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -66,7 +67,14 @@ func (cmd *makeCommand) Run(ctx context.Context, c *console.Console) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	list, err := addToAll(filepath.Join(dir, listFile), variable)
+	declared, allFile, err := scanPackage(dir)
+	if err != nil {
+		return err
+	}
+	for base, n := variable, 2; declared[variable]; n++ {
+		variable = fmt.Sprintf("%s%d", base, n)
+	}
+	list, err := addToAll(cmp.Or(allFile, filepath.Join(dir, listFile)), variable)
 	if err != nil {
 		return err
 	}
@@ -104,6 +112,58 @@ func createFile(path string, data []byte) error {
 	_, err = file.Write(data)
 
 	return errors.Join(err, file.Close())
+}
+
+// scanPackage returns the names that the Go files in dir declare at package
+// level or import, so a new operation's variable doesn't collide with them, and
+// the file that declares All, or "" when none does.
+func scanPackage(dir string) (declared map[string]bool, allFile string, err error) {
+	declared = map[string]bool{"All": true, "onetime": true, "context": true}
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return nil, "", err
+	}
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, "", fmt.Errorf("couldn't read `%s`: %w", path, err)
+		}
+		for _, spec := range file.Imports {
+			name := strings.Trim(spec.Path.Value, `"`)
+			name = name[strings.LastIndex(name, "/")+1:]
+			if spec.Name != nil {
+				name = spec.Name.Name
+			}
+			declared[name] = true
+		}
+		for _, decl := range file.Decls {
+			switch decl := decl.(type) {
+			case *ast.FuncDecl:
+				if decl.Recv == nil {
+					declared[decl.Name.Name] = true
+				}
+			case *ast.GenDecl:
+				for _, spec := range decl.Specs {
+					switch spec := spec.(type) {
+					case *ast.ValueSpec:
+						for _, ident := range spec.Names {
+							declared[ident.Name] = true
+							if ident.Name == "All" && allFile == "" {
+								allFile = path
+							}
+						}
+					case *ast.TypeSpec:
+						declared[spec.Name.Name] = true
+					}
+				}
+			}
+		}
+	}
+
+	return declared, allFile, nil
 }
 
 // list is the operations list file with an entry added.
@@ -204,8 +264,9 @@ func operationStub(pkg, variable, name string, essential bool) []byte {
 	// Sync processes the operation right away instead of dispatching it
 	// to the queue.
 	Sync: false,
-	// Queue is the queue that the job will be dispatched to.
-	Queue: "default",
+	// Queue is the queue that the job will be dispatched to. Empty uses
+	// the queue connection's default queue.
+	Queue: "",
 	// Tag is a name that this operation can be filtered by.
 	Tag: "",`
 	if essential {

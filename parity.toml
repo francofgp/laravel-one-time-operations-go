@@ -3,6 +3,9 @@ schema = 1
 [upstream]
 package = "timokoerber/laravel-one-time-operations"
 version = "1.4.6"
+commit = "6fc5e125f98c22587dd1435e723270e191fb62eb"
+license = "MIT"
+url = "https://github.com/TimoKoerber/laravel-one-time-operations"
 
 [parity]
 level = "full"
@@ -16,9 +19,16 @@ tests = ["onetime_test.go::TestTheTableMatchesThePHPPackage"]
 
 [[ability]]
 id = "config"
-upstream = "config: directory, table and connection"
+upstream = "config: directory and table"
 status = "covered"
 tests = ["onetime_test.go::TestTheTableNameComesFromTheEnvironment", "onetime_test.go::TestConfigureChangesTheSettings", "make_test.go::TestMakeUsesTheConfiguredDirectory"]
+
+[[ability]]
+id = "config-connection"
+upstream = "config: connection of the operations table, which its migration also uses"
+status = "diverged"
+# Queries use the connection; the migration runs on the connection that migrate targets (migrate --database=<name>), as every Laravel for Go migration does.
+tests = ["onetime_test.go::TestTheTableCanLiveOnANamedConnection", "onetime_test.go::TestAMissingConnectionStopsTheApplicationFromStarting"]
 
 [[ability]]
 id = "operation-attributes"
@@ -38,7 +48,7 @@ tests = ["make_test.go::TestMakeAddsToTheEndOfTheList"]
 id = "make"
 upstream = "operations:make <name> writes a dated operation file"
 status = "covered"
-tests = ["make_test.go::TestMakeWritesTheOperationAndStartsTheList"]
+tests = ["make_test.go::TestMakeWritesTheOperationAndStartsTheList", "make_test.go::TestMakeGivesARepeatedNameItsOwnVariable", "make_test.go::TestMakeFindsAllInAnotherFile"]
 
 [[ability]]
 id = "make-essential"
