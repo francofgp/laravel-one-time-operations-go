@@ -2,4 +2,4 @@ module github.com/francofgp/laravel-one-time-operations-go/scripts/check-module-
 
 go 1.27.0
 
-require golang.org/x/mod v0.43.0
+require golang.org/x/mod v0.44.0
